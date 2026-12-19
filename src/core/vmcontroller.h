@@ -34,6 +34,7 @@ public:
 
     State state() const { return state_; }
     AgentClient& agent() { return agent_; }
+    const AgentClient& agent() const { return agent_; }
     const Paths& paths() const { return paths_; }
 
     // config needs what is particular to this start: settings, image files, GPU. The rest is filled in here.

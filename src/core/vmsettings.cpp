@@ -21,6 +21,12 @@ void VmSettings::clamp() {
     static const QStringList kGpus{QStringLiteral("auto"), QStringLiteral("native"), QStringLiteral("venus"),
                                    QStringLiteral("virgl"), QStringLiteral("2d")};
     if (!kGpus.contains(gpu)) gpu = QStringLiteral("auto");
+    // Android's properties hold 91 bytes, and a line break would start another property.
+    for (QString* t : {&manufacturer, &brand, &model, &gpuIdentity}) {
+        t->removeIf([](QChar c) { return c.unicode() < 0x20 || c.unicode() == 0x7f; });
+        *t = t->trimmed();
+        while (t->toUtf8().size() > 91) t->chop(1);
+    }
 }
 
 VmSettings VmSettings::forHost(int hostCpus, qint64 hostMemoryMb) {
@@ -42,7 +48,15 @@ QJsonObject VmSettings::toJson() const {
             {"microphone", microphone},
             {"adb", adb},
             {"adbPort", adbPort},
-            {"gpu", gpu}};
+            {"gpu", gpu},
+            {"clipboard", clipboard},
+            {"manufacturer", manufacturer},
+            {"brand", brand},
+            {"model", model},
+            {"gpuIdentity", gpuIdentity},
+            {"ignoreFz", ignoreFz},
+            {"fastNan", fastNan},
+            {"fastEstimate", fastEstimate}};
 }
 
 VmSettings VmSettings::fromJson(const QJsonObject& o, const VmSettings& d) {
@@ -58,8 +72,33 @@ VmSettings VmSettings::fromJson(const QJsonObject& o, const VmSettings& d) {
     s.adb = o["adb"].toBool(d.adb);
     s.adbPort = o["adbPort"].toInt(d.adbPort);
     s.gpu = o["gpu"].toString(d.gpu);
+    s.clipboard = o["clipboard"].toBool(d.clipboard);
+    s.manufacturer = o["manufacturer"].toString(d.manufacturer);
+    s.brand = o["brand"].toString(d.brand);
+    s.model = o["model"].toString(d.model);
+    s.gpuIdentity = o["gpuIdentity"].toString(d.gpuIdentity);
+    s.ignoreFz = o["ignoreFz"].toBool(d.ignoreFz);
+    s.fastNan = o["fastNan"].toBool(d.fastNan);
+    s.fastEstimate = o["fastEstimate"].toBool(d.fastEstimate);
     s.clamp();
     return s;
+}
+
+QByteArray androidProperties(const VmSettings& s) {
+    QByteArray r;
+    const auto add = [&r](const char* name, const QString& value) {
+        if (!value.isEmpty()) r += QByteArray(name) + '=' + value.toUtf8() + '\n';
+    };
+    const auto onOff = [](bool on) { return on ? QStringLiteral("1") : QStringLiteral("0"); };
+    add("ro.product.manufacturer", s.manufacturer);
+    add("ro.product.brand", s.brand);
+    add("ro.product.model", s.model);
+    add("persist.waydroid.gpu_identity", s.gpuIdentity);
+    add("berberis.fz_ignore", onOff(s.ignoreFz));
+    add("berberis.fast_nan", onOff(s.fastNan));
+    add("berberis.fast_estimate", onOff(s.fastEstimate));
+    add("ro.avm.adb", onOff(s.adb));
+    return r;
 }
 
 VmSettings loadSettings(const QString& file, const VmSettings& defaults, QString* error) {

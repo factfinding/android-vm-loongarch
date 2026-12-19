@@ -9,4 +9,8 @@ inline constexpr char kAppId[] = "android-vm";
 // What the user sees
 inline constexpr char kAppName[] = "安卓虚拟机";
 
+// Where the program finds the newest Android image. Empty until there is such a place: then only files on this
+// computer can be installed.
+inline constexpr char kManifestUrl[] = "";
+
 }  // namespace avm

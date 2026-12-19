@@ -128,6 +128,9 @@ static void answer(int port, const char* m) {
         snprintf(b, sizeof(b),
                  "{\"id\":%ld,\"result\":[{\"package\":\"org.example.one\",\"label\":\"示例一\",\"version\":\"1.0\"},"
                  "{\"package\":\"org.example.two\",\"label\":\"示例二\",\"version\":\"2.0\"}]}", id);
+    else if (IS("apps.icon"))  // four by four pixels, blue
+        snprintf(b, sizeof(b), "{\"id\":%ld,\"result\":{\"png\":\"iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR42mMwKLgA"
+                 "RwzEcQBMUhcB1OutkAAAAABJRU5ErkJggg==\"}}", id);
     else if (IS("file.begin"))
         snprintf(b, sizeof(b), "{\"id\":%ld,\"result\":{\"stream\":7}}", id);
     else if (IS("unknown"))

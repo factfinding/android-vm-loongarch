@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QImage>
 #include <QPointer>
 #include <QQuickItem>
 #include <QSet>
 #include <QTimer>
 #include <atomic>
+#include <functional>
 
 #include "displayclient.h"
 #include "touchinput.h"
@@ -15,7 +17,6 @@ namespace avm {
 // Android's screen in a window. The picture keeps its shape; the rest of the item stays empty.
 class VmView : public QQuickItem {
     Q_OBJECT
-    QML_ELEMENT
     Q_PROPERTY(avm::DisplayClient* display READ display WRITE setDisplay NOTIFY displayChanged)
     Q_PROPERTY(QSize screenSize READ screenSize NOTIFY screenSizeChanged)
     Q_PROPERTY(bool hasPicture READ hasPicture NOTIFY hasPictureChanged)
@@ -33,6 +34,9 @@ public:
     // A key that the keyboard may not have, see keys in keymap.h
     Q_INVOKABLE void tapKey(int linuxKey);
     Q_INVOKABLE void tapKeys(const QList<int>& linuxKeys);
+
+    // Android's screen in its own size, without the empty parts of the item. Null when there is no picture.
+    void grabScreen(std::function<void(const QImage&)> done);
 
 signals:
     void displayChanged();

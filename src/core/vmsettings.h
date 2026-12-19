@@ -19,6 +19,14 @@ struct VmSettings {
     bool adb = false;  // Anybody on this computer can control Android while it is on.
     int adbPort = 5565;
     QString gpu = QStringLiteral("auto");  // auto, native, venus, virgl or 2d
+    bool clipboard = true;  // the same text on both sides
+
+    // What apps see of the device. Empty: the image's own.
+    QString manufacturer, brand, model;
+    QString gpuIdentity;  // a name that the image knows, as mali-g710; empty: the real one
+
+    // Faster floating point with small differences from ARM processors
+    bool ignoreFz = true, fastNan = true, fastEstimate = true;
 
     static constexpr int kMinCpus = 1, kMaxCpus = 64;
     static constexpr int kMinMemoryMb = 2048, kMaxMemoryMb = 262144;
@@ -36,6 +44,10 @@ struct VmSettings {
 
     bool operator==(const VmSettings&) const = default;
 };
+
+// The settings that Android itself needs, as "name=value" lines. Its init reads them at every start, see
+// docs/android-properties.md.
+QByteArray androidProperties(const VmSettings& s);
 
 // Reads the file. Missing or damaged: the defaults; error then says what is wrong, and is empty otherwise.
 VmSettings loadSettings(const QString& file, const VmSettings& defaults, QString* error = nullptr);

@@ -19,6 +19,7 @@ struct Paths {
     QString images() const { return data + QStringLiteral("/images"); }
     QString vm() const { return data + QStringLiteral("/vm"); }
     QString settingsFile() const { return vm() + QStringLiteral("/settings.json"); }
+    QString properties() const { return vm() + QStringLiteral("/properties"); }
     QString qemuLog() const { return vm() + QStringLiteral("/qemu.log"); }
     QString serialLog() const { return vm() + QStringLiteral("/android.log"); }
     QString pidFile() const { return runtime + QStringLiteral("/qemu.pid"); }

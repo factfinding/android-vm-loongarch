@@ -7,6 +7,7 @@
 #include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
+#include <QQuickItemGrabResult>
 #include <QQuickWindow>
 #include <QSGSimpleTextureNode>
 #include <QSGTexture>
@@ -212,6 +213,30 @@ void VmView::onFrame() {
         emit hasPictureChanged();
     }
     update();
+}
+
+void VmView::grabScreen(std::function<void(const QImage&)> done) {
+    const QRectF r = pictureRect();
+    const qreal scale = r.isEmpty() ? 0 : screenSize_.width() / r.width();
+    const auto grab = r.isEmpty() ? nullptr : grabToImage((size() * scale).toSize());
+    if (!grab) {
+        done({});
+        return;
+    }
+    const QRect part(QPointF(r.topLeft() * scale).toPoint(), screenSize_);
+    // The result lives as long as this connection.
+    connect(grab.data(), &QQuickItemGrabResult::ready, this,
+            [grab, part, done = std::move(done)] {
+                QImage image = grab->image().copy(part);
+                // Android's picture has no transparency. The byte for it can have any value.
+                const QImage::Format f = image.format();
+                if (f == QImage::Format_RGBA8888 || f == QImage::Format_RGBA8888_Premultiplied)
+                    image.reinterpretAsFormat(QImage::Format_RGBX8888);
+                else if (f == QImage::Format_ARGB32 || f == QImage::Format_ARGB32_Premultiplied)
+                    image.reinterpretAsFormat(QImage::Format_RGB32);
+                done(image);
+            },
+            Qt::SingleShotConnection);
 }
 
 void VmView::setRenderError(const QString& error) {

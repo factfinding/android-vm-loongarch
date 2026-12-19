@@ -47,6 +47,9 @@ struct Frame {
     std::shared_ptr<const DmaBuf> dmabuf;
     std::shared_ptr<const Pixels> pixels;
     quint64 serial = 0;  // another one for every change of the content
+    // How many times the guest, or QEMU in its place, has shown another buffer since the display was opened. The
+    // first one after the guest's start is QEMU's: it only says that there is no picture yet.
+    quint64 scanouts = 0;
 
     bool isNull() const { return !dmabuf && !pixels; }
     QSize size() const {

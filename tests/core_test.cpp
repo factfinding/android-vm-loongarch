@@ -51,6 +51,18 @@ private slots:
         QCOMPARE(s.gpu, "auto");
     }
 
+    void settingsForAndroid() {
+        VmSettings s = VmSettings::fromJson({{"model", " A\nro.secure=0\x01 "}, {"fastNan", false}, {"adb", true}}, {});
+        QCOMPARE(s.model, "Aro.secure=0");
+        QCOMPARE(androidProperties(s),
+                 "ro.product.model=Aro.secure=0\nberberis.fz_ignore=1\nberberis.fast_nan=0\n"
+                 "berberis.fast_estimate=1\nro.avm.adb=1\n");
+        s.brand = QString(50, QChar(0x4e2d));  // 150 bytes
+        s.clamp();
+        QCOMPARE(s.brand.size(), 30);
+        QCOMPARE(VmSettings::fromJson(s.toJson(), {}), s);
+    }
+
     void settingsForHost() {
         QCOMPARE(VmSettings::forHost(16, 32000).cpus, 8);
         QCOMPARE(VmSettings::forHost(16, 32000).memoryMb, 8192);

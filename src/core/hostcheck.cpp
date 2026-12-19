@@ -95,7 +95,9 @@ QList<CheckResult> checkHost(const HostFacts& f) {
     using R = CheckResult;
     QList<R> r;
     if (f.arch != QStringLiteral("loongarch64")) {
-        r.append({"cpu", R::Error, "处理器", QStringLiteral("只支持龙架构（LoongArch），这台电脑是 %1").arg(f.arch)});
+        // Only the test guest of this source tree runs elsewhere.
+        r.append({"cpu", qEnvironmentVariableIsSet("AVM_ANY_ARCH") ? R::Warning : R::Error, "处理器",
+                  QStringLiteral("只支持龙架构（LoongArch），这台电脑是 %1").arg(f.arch)});
     } else if (!f.lvz || !f.lsx) {
         r.append({"cpu", R::Error, "处理器", f.lvz ? "处理器没有向量指令（LSX）" : "处理器不支持虚拟化（LVZ）"});
     } else if (!f.lbt) {

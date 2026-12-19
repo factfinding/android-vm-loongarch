@@ -324,6 +324,7 @@ void DisplayClient::Private::setFrame(std::shared_ptr<const DmaBuf> dmabuf, std:
         frame.dmabuf = std::move(dmabuf);
         frame.pixels = std::move(pixels);
         frame.serial++;
+        if (!frame.isNull()) frame.scanouts++;
         now = size = frame.size();
     }
     if (before != now) emit q->sizeChanged(now);

@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "vmview.h"
+
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+
+#include <QMouseEvent>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
+#include <QQuickWindow>
+#include <QSGSimpleTextureNode>
+#include <QSGTexture>
+#include <QTouchEvent>
+#include <QWheelEvent>
+#include <QtQuick/qsgtexture_platform.h>
+#include <algorithm>
+#include <cmath>
+#include <list>
+#include <utility>
+
+#include "keymap.h"
+
+namespace avm {
+
+namespace {
+
+constexpr quint64 kNoModifier = 0x00ffffffffffffffULL;  // DRM_FORMAT_MOD_INVALID
+// Android draws into three or four buffers in turn.
+constexpr size_t kCachedTextures = 8;
+
+using ImageTargetTexture = void (*)(GLenum target, void* image);
+
+// A buffer of the virtual machine as a texture, without a copy
+class ImportedTexture {
+public:
+    ImportedTexture(QQuickWindow* window, std::shared_ptr<const DmaBuf> buffer, QString* error)
+        : buffer_(std::move(buffer)) {
+        QOpenGLContext* gl = QOpenGLContext::currentContext();
+        display_ = eglGetCurrentDisplay();
+        if (!gl || display_ == EGL_NO_DISPLAY) {
+            *error = QStringLiteral("界面没有使用 OpenGL（EGL），不能显示 3D 画面");
+            return;
+        }
+        static const auto createImage =
+            reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
+        static const auto toTexture =
+            reinterpret_cast<ImageTargetTexture>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
+        if (!createImage || !toTexture) {
+            *error = QStringLiteral("显卡驱动不能接收虚拟机的画面");
+            return;
+        }
+        const DmaBuf& b = *buffer_;
+        QList<EGLint> a{EGL_WIDTH, b.backing.width(), EGL_HEIGHT, b.backing.height(), EGL_LINUX_DRM_FOURCC_EXT,
+                        EGLint(b.fourcc)};
+        static constexpr struct {
+            EGLint fd, offset, pitch, low, high;
+        } kPlane[] = {
+            {EGL_DMA_BUF_PLANE0_FD_EXT, EGL_DMA_BUF_PLANE0_OFFSET_EXT, EGL_DMA_BUF_PLANE0_PITCH_EXT,
+             EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT},
+            {EGL_DMA_BUF_PLANE1_FD_EXT, EGL_DMA_BUF_PLANE1_OFFSET_EXT, EGL_DMA_BUF_PLANE1_PITCH_EXT,
+             EGL_DMA_BUF_PLANE1_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_HI_EXT},
+            {EGL_DMA_BUF_PLANE2_FD_EXT, EGL_DMA_BUF_PLANE2_OFFSET_EXT, EGL_DMA_BUF_PLANE2_PITCH_EXT,
+             EGL_DMA_BUF_PLANE2_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE2_MODIFIER_HI_EXT},
+            {EGL_DMA_BUF_PLANE3_FD_EXT, EGL_DMA_BUF_PLANE3_OFFSET_EXT, EGL_DMA_BUF_PLANE3_PITCH_EXT,
+             EGL_DMA_BUF_PLANE3_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_HI_EXT},
+        };
+        for (int i = 0; i < b.planes; i++) {
+            a << kPlane[i].fd << b.fd[i] << kPlane[i].offset << EGLint(b.offset[i]) << kPlane[i].pitch
+              << EGLint(b.stride[i]);
+            if (b.modifier != kNoModifier) {
+                a << kPlane[i].low << EGLint(b.modifier & 0xffffffff) << kPlane[i].high
+                  << EGLint(b.modifier >> 32);
+            }
+        }
+        a << EGL_NONE;
+        image_ = createImage(display_, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, a.constData());
+        if (image_ == EGL_NO_IMAGE_KHR) {
+            *error = QStringLiteral("显卡驱动不接受虚拟机的画面（格式 %1，错误 %2）")
+                         .arg(b.fourcc, 0, 16)
+                         .arg(eglGetError(), 0, 16);
+            return;
+        }
+        QOpenGLFunctions* f = gl->functions();
+        f->glGenTextures(1, &id_);
+        f->glBindTexture(GL_TEXTURE_2D, id_);
+        toTexture(GL_TEXTURE_2D, image_);
+        f->glBindTexture(GL_TEXTURE_2D, 0);
+        texture_.reset(QNativeInterface::QSGOpenGLTexture::fromNative(id_, window, b.backing,
+                                                                      QQuickWindow::TextureIsOpaque));
+        if (!texture_) *error = QStringLiteral("不能显示虚拟机的画面");
+    }
+
+    ~ImportedTexture() {
+        texture_.reset();
+        if (id_) {
+            if (QOpenGLContext* gl = QOpenGLContext::currentContext()) gl->functions()->glDeleteTextures(1, &id_);
+        }
+        if (image_ != EGL_NO_IMAGE_KHR) {
+            static const auto destroy =
+                reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
+            destroy(display_, image_);
+        }
+    }
+    Q_DISABLE_COPY_MOVE(ImportedTexture)
+
+    QSGTexture* texture() const { return texture_.get(); }
+    bool shows(const DmaBuf& b) const {
+        return buffer_->identity() == b.identity() && buffer_->offset[0] == b.offset[0] &&
+               buffer_->stride[0] == b.stride[0] && buffer_->backing == b.backing && buffer_->fourcc == b.fourcc &&
+               buffer_->modifier == b.modifier;
+    }
+
+private:
+    // Stays open: while it is, no other buffer can have the same identity.
+    std::shared_ptr<const DmaBuf> buffer_;
+    EGLDisplay display_ = EGL_NO_DISPLAY;
+    EGLImageKHR image_ = EGL_NO_IMAGE_KHR;
+    GLuint id_ = 0;
+    std::unique_ptr<QSGTexture> texture_;
+};
+
+// Lives on the render thread.
+class FrameNode : public QSGSimpleTextureNode {
+public:
+    FrameNode() { setOwnsTexture(false); }
+
+    QString show(QQuickWindow* window, const Frame& f) {
+        if (texture() && f.serial == frame_.serial) return {};
+        QString error;
+        if (f.dmabuf) {
+            auto it = std::find_if(imported_.begin(), imported_.end(),
+                                   [&](const auto& t) { return t->shows(*f.dmabuf); });
+            if (it == imported_.end()) {
+                auto t = std::make_unique<ImportedTexture>(window, f.dmabuf, &error);
+                if (!error.isEmpty()) return error;
+                imported_.push_front(std::move(t));
+            } else {
+                imported_.splice(imported_.begin(), imported_, it);
+            }
+            const DmaBuf& b = *f.dmabuf;
+            QRectF part = b.visible;
+            if (b.y0Top) part.moveTop(b.backing.height() - part.y() - part.height());
+            setTexture(imported_.front()->texture());
+            setSourceRect(part);
+            setTextureCoordinatesTransform(b.y0Top ? MirrorVertically : NoTransform);
+            uploaded_.reset();
+        } else {
+            std::unique_ptr<QSGTexture> t(
+                window->createTextureFromImage(f.pixels->image, QQuickWindow::TextureIsOpaque));
+            setTexture(t.get());
+            setSourceRect(QRectF(QPointF(), f.pixels->image.size()));
+            setTextureCoordinatesTransform(NoTransform);
+            uploaded_ = std::move(t);
+            imported_.clear();
+        }
+        frame_ = f;  // keeps the pixels until they are in the GPU
+        while (imported_.size() > kCachedTextures) imported_.pop_back();
+        markDirty(DirtyMaterial);
+        return {};
+    }
+
+private:
+    Frame frame_;
+    std::list<std::unique_ptr<ImportedTexture>> imported_;
+    std::unique_ptr<QSGTexture> uploaded_;
+};
+
+}  // namespace
+
+VmView::VmView(QQuickItem* parent)
+    : QQuickItem(parent), touch_([this](DisplayClient::Touch kind, int slot, QPointF p) {
+          if (display_) display_->touch(kind, slot, p.x(), p.y());
+      }) {
+    setFlag(ItemHasContents);
+    setFlag(ItemIsFocusScope, false);
+    setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
+    setAcceptTouchEvents(true);
+    setActiveFocusOnTab(false);
+    gestureTimer_.setTimerType(Qt::PreciseTimer);
+    gestureTimer_.setInterval(TouchInput::kTickMs);
+    connect(&gestureTimer_, &QTimer::timeout, this, [this] {
+        if (!touch_.tick(TouchInput::kTickMs)) gestureTimer_.stop();
+    });
+}
+
+VmView::~VmView() = default;
+
+void VmView::setDisplay(DisplayClient* display) {
+    if (display_ == display) return;
+    touch_.cancel();
+    releaseKeys();
+    if (display_) display_->disconnect(this);
+    display_ = display;
+    if (display_) {
+        connect(display_, &DisplayClient::frameChanged, this, &VmView::onFrame);
+        connect(display_, &DisplayClient::opened, this, &VmView::onFrame);
+        connect(display_, &DisplayClient::closed, this, &VmView::onFrame);
+    }
+    emit displayChanged();
+    onFrame();
+}
+
+void VmView::onFrame() {
+    const Frame f = display_ ? display_->frame() : Frame();
+    if (const QSize s = f.size(); s != screenSize_) {
+        screenSize_ = s;
+        touch_.setScreen(s);
+        emit screenSizeChanged();
+    }
+    if (hasPicture_ == f.isNull()) {
+        hasPicture_ = !f.isNull();
+        emit hasPictureChanged();
+    }
+    update();
+}
+
+void VmView::setRenderError(const QString& error) {
+    if (renderError_ == error) return;
+    renderError_ = error;
+    if (!error.isEmpty()) qWarning("%s", qPrintable(error));
+    emit renderErrorChanged();
+}
+
+QRectF VmView::pictureRect() const {
+    if (screenSize_.isEmpty() || size().isEmpty()) return {};
+    const QSizeF s = QSizeF(screenSize_).scaled(size(), Qt::KeepAspectRatio);
+    // On whole pixels of the monitor, so that a picture in its own size stays sharp
+    const qreal ratio = window() ? window()->effectiveDevicePixelRatio() : 1;
+    const auto whole = [ratio](qreal v) { return std::round(v * ratio) / ratio; };
+    return {whole((width() - s.width()) / 2), whole((height() - s.height()) / 2), whole(s.width()),
+            whole(s.height())};
+}
+
+QPointF VmView::toScreen(QPointF p) const {
+    const QRectF r = pictureRect();
+    if (r.isEmpty()) return {};
+    return {(p.x() - r.x()) * screenSize_.width() / r.width(), (p.y() - r.y()) * screenSize_.height() / r.height()};
+}
+
+QSGNode* VmView::updatePaintNode(QSGNode* node, UpdatePaintNodeData*) {
+    const Frame f = display_ ? display_->frame() : Frame();
+    const QRectF r = pictureRect();
+    if (f.isNull() || r.isEmpty()) {
+        delete node;
+        return nullptr;
+    }
+    auto* n = node ? static_cast<FrameNode*>(node) : new FrameNode;
+    const QString error = n->show(window(), f);
+    QMetaObject::invokeMethod(this, [this, error] { setRenderError(error); }, Qt::QueuedConnection);
+    if (!n->texture()) {
+        delete n;
+        return nullptr;
+    }
+    const qreal ratio = window()->effectiveDevicePixelRatio();
+    const bool exact = qAbs(r.width() * ratio - f.size().width()) < 1;
+    n->setFiltering(exact ? QSGTexture::Nearest : QSGTexture::Linear);
+    n->setRect(r);
+    rendered_ = f.serial;
+    return n;
+}
+
+void VmView::itemChange(ItemChange change, const ItemChangeData& value) {
+    if (change == ItemSceneChange) {
+        if (window()) window()->disconnect(this);
+        if (value.window) {
+            // On the render thread
+            connect(
+                value.window, &QQuickWindow::frameSwapped, this,
+                [this] {
+                    if (DisplayClient* d = display_) d->frameShown(rendered_);
+                },
+                Qt::DirectConnection);
+        }
+    }
+    QQuickItem::itemChange(change, value);
+}
+
+void VmView::mousePressEvent(QMouseEvent* e) {
+    forceActiveFocus(Qt::MouseFocusReason);
+    if (e->button() == Qt::LeftButton && pictureRect().contains(e->position()))
+        touch_.press(toScreen(e->position()));
+    else if (e->button() == Qt::RightButton)
+        emit backRequested();
+}
+
+void VmView::mouseMoveEvent(QMouseEvent* e) { touch_.move(toScreen(e->position())); }
+
+void VmView::mouseReleaseEvent(QMouseEvent* e) {
+    if (e->button() != Qt::LeftButton) return;
+    touch_.move(toScreen(e->position()));
+    touch_.release();
+}
+
+void VmView::mouseUngrabEvent() { touch_.release(); }
+
+void VmView::touchEvent(QTouchEvent* e) {
+    if (e->type() == QEvent::TouchCancel) {
+        touch_.cancel();
+        return;
+    }
+    if (e->type() == QEvent::TouchBegin) forceActiveFocus(Qt::MouseFocusReason);
+    for (const QEventPoint& p : e->points()) {
+        const QPointF at = toScreen(p.position());
+        switch (p.state()) {
+            case QEventPoint::Pressed:
+                if (pictureRect().contains(p.position())) touch_.finger(DisplayClient::Touch::Begin, p.id(), at);
+                break;
+            case QEventPoint::Updated:
+                touch_.finger(DisplayClient::Touch::Update, p.id(), at);
+                break;
+            case QEventPoint::Released:
+                touch_.finger(DisplayClient::Touch::End, p.id(), at);
+                break;
+            default:
+                break;
+        }
+    }
+    e->accept();
+}
+
+void VmView::touchUngrabEvent() { touch_.cancel(); }
+
+void VmView::wheelEvent(QWheelEvent* e) {
+    const QPointF p = e->position();
+    // Alt turns the vertical wheel into a horizontal one in Qt.
+    const int delta = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();
+    if (delta && pictureRect().contains(p)) {
+        touch_.wheel(toScreen(p), delta / 120.0, e->modifiers() & Qt::ControlModifier);
+        if (!gestureTimer_.isActive()) gestureTimer_.start();
+    }
+    e->accept();
+}
+
+void VmView::key(QKeyEvent* e, bool down) {
+    e->accept();
+    if (e->isAutoRepeat()) return;  // Android repeats by itself.
+    const int k = linuxFromNative(e->nativeScanCode());
+    const int q = qnumFromLinux(k);
+    if (!q || !display_) return;
+    if (down)
+        pressedKeys_.insert(q);
+    else if (!pressedKeys_.remove(q))
+        return;  // went down somewhere else
+    display_->key(q, down);
+}
+
+void VmView::keyPressEvent(QKeyEvent* e) { key(e, true); }
+void VmView::keyReleaseEvent(QKeyEvent* e) { key(e, false); }
+
+void VmView::releaseKeys() {
+    for (int q : std::exchange(pressedKeys_, {})) {
+        if (display_) display_->key(q, false);
+    }
+}
+
+void VmView::focusOutEvent(QFocusEvent* e) {
+    releaseKeys();
+    touch_.cancel();
+    QQuickItem::focusOutEvent(e);
+}
+
+void VmView::tapKey(int linuxKey) { tapKeys({linuxKey}); }
+
+void VmView::tapKeys(const QList<int>& linuxKeys) {
+    if (!display_) return;
+    for (int k : linuxKeys) display_->key(qnumFromLinux(k), true);
+    for (auto k = linuxKeys.rbegin(); k != linuxKeys.rend(); ++k) display_->key(qnumFromLinux(*k), false);
+}
+
+}  // namespace avm

@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include "agentframe.h"
+#include "hostcheck.h"
+#include "qemuargs.h"
+#include "vmsettings.h"
+
+using namespace avm;
+
+class CoreTest : public QObject {
+    Q_OBJECT
+
+    static QemuConfig config() {
+        QemuConfig c;
+        c.kernel = "/i/vmlinux.efi";
+        c.ramdisk = "/i/ramdisk.img";
+        c.system = "/i/system.img";
+        c.vendor = "/i/vendor.img";
+        c.metadata = "/d/metadata.qcow2";
+        c.data = "/d/data.qcow2";
+        c.renderNode = "/dev/dri/renderD128";
+        c.gpuDriver = "amdgpu";
+        c.qmpSocket = "/r/qmp";
+        c.agentSocket = "/r/agent";
+        return c;
+    }
+    // All values of an option
+    static QStringList values(const QStringList& a, const QString& option) {
+        QStringList v;
+        for (qsizetype i = 0; i + 1 < a.size(); i++) {
+            if (a[i] == option) v << a[i + 1];
+        }
+        return v;
+    }
+
+private slots:
+    void settingsStayInRange() {
+        const VmSettings d;
+        const VmSettings s = VmSettings::fromJson(
+            {{"cpus", 0}, {"memoryMb", 1}, {"width", 1921}, {"dpi", 9999}, {"adbPort", 80}, {"gpu", "x"}}, d);
+        QCOMPARE(s.cpus, 1);
+        QCOMPARE(s.memoryMb, VmSettings::kMinMemoryMb);
+        QCOMPARE(s.width, 1920);
+        QCOMPARE(s.height, d.height);
+        QCOMPARE(s.dpi, VmSettings::kMaxDpi);
+        QCOMPARE(s.adbPort, 5565);
+        QCOMPARE(s.gpu, "auto");
+    }
+
+    void settingsForHost() {
+        QCOMPARE(VmSettings::forHost(16, 32000).cpus, 8);
+        QCOMPARE(VmSettings::forHost(16, 32000).memoryMb, 8192);
+        QCOMPARE(VmSettings::forHost(8, 16000).memoryMb, 7168);
+        QCOMPARE(VmSettings::forHost(4, 4000).memoryMb, 3072);
+    }
+
+    void settingsFile() {
+        QTemporaryDir dir;
+        const QString file = dir.filePath("settings.json");
+        VmSettings s, d;
+        s.cpus = 6;
+        s.adb = true;
+        s.gpu = "venus";
+        QVERIFY(saveSettings(file, s));
+        QString error;
+        QCOMPARE(loadSettings(file, d, &error), s);
+        QVERIFY(error.isEmpty());
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{ broken");
+        f.close();
+        QCOMPARE(loadSettings(file, d, &error), d);
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(loadSettings(dir.filePath("none"), d, &error), d);
+        QVERIFY(error.isEmpty());
+    }
+
+    void qemuNative() {
+        const QStringList a = qemuArguments(config());
+        QVERIFY(values(a, "-machine").first().startsWith("virt,highmem-mmio=on,highmem-mmio-size=64G"));
+        QVERIFY(values(a, "-device").contains(
+            "virtio-gpu-gl-pci,blob=on,drm_native_context=on,hostmem=4G,xres=1920,yres=1080,addr=0x9"));
+        QCOMPARE(values(a, "-display"), QStringList("dbus,p2p=yes,gl=on,rendernode=/dev/dri/renderD128"));
+        QVERIFY(values(a, "-append").first().contains("androidboot.vulkan=radeon"));
+        // Android finds its disks by their order.
+        const QStringList drives = values(a, "-drive");
+        QCOMPARE(drives.size(), 4);
+        QCOMPARE(drives[0], "if=none,id=system,format=raw,readonly=on,file=/i/system.img");
+        QCOMPARE(drives[3], "if=none,id=data,format=qcow2,discard=unmap,file=/d/data.qcow2");
+        // adb is off.
+        QCOMPARE(values(a, "-netdev"), QStringList("user,id=net"));
+    }
+
+    void qemuOtherGpus() {
+        QemuConfig c = config();
+        c.gpuDriver = "i915";
+        QCOMPARE(effectiveGpu(c), "virgl");
+        QVERIFY(values(qemuArguments(c), "-append").first().contains("androidboot.vulkan=virtio"));
+        c.renderNode.clear();
+        QCOMPARE(effectiveGpu(c), "2d");
+        QCOMPARE(values(qemuArguments(c), "-display"), QStringList("dbus,p2p=yes,gl=off"));
+        c = config();
+        c.settings.gpu = "venus";
+        QCOMPARE(effectiveGpu(c), "venus");
+    }
+
+    void qemuPathsWithCommas() {
+        QemuConfig c = config();
+        c.data = "/d,x/data.qcow2";
+        QVERIFY(values(qemuArguments(c), "-drive")[3].endsWith("file=/d,,x/data.qcow2"));
+    }
+
+    void qemuOptions() {
+        QemuConfig c = config();
+        c.settings.adb = true;
+        c.settings.sound = false;
+        const QStringList a = qemuArguments(c);
+        QCOMPARE(values(a, "-netdev"), QStringList("user,id=net,hostfwd=tcp:127.0.0.1:5565-:5555"));
+        QVERIFY(values(a, "-audiodev").isEmpty());
+        // Every PCI device has another address.
+        QStringList used;
+        for (const QString& d : values(a, "-device")) {
+            const qsizetype i = d.indexOf(",addr=");
+            if (i < 0) continue;
+            QVERIFY2(!used.contains(d.mid(i)), qPrintable(d));
+            used << d.mid(i);
+        }
+    }
+
+    void frames() {
+        AgentFrameReader r;
+        const QByteArray one = encodeJson({{"id", 1}}), two = encodeData(7, "abc");
+        // The rest of an old frame, a mark without sense, then two frames in small pieces
+        const QByteArray all = QByteArray("rest\xA5\x5A\x09\x00\xff\xff\xff\xff", 12) + one + two;
+        QList<AgentFrame> got;
+        for (char c : all) {
+            r.feed(QByteArray(1, c));
+            while (auto f = r.next()) got << *f;
+        }
+        QCOMPARE(got.size(), 2);
+        QCOMPARE(got[0].kind, quint8(AgentFrame::Json));
+        QCOMPARE(QJsonDocument::fromJson(got[0].payload).object()["id"].toInt(), 1);
+        QCOMPARE(got[1].payload, QByteArray("\x07\0\0\0abc", 7));
+    }
+
+    void cpuInfo() {
+        HostFacts f;
+        parseCpuInfo("system type\t: generic-loongson-machine\nprocessor\t: 0\nFeatures\t\t: cpucfg lam ual fpu lsx "
+                     "lasx crc32 complex crypto lvz lbt_x86 lbt_arm lbt_mips\n", &f);
+        QVERIFY(f.lvz && f.lsx && f.lbt);
+        HostFacts g;
+        parseCpuInfo("Features\t: cpucfg lam ual fpu lsx\n", &g);
+        QVERIFY(!g.lvz && g.lsx && !g.lbt);
+    }
+
+    void hostChecks() {
+        HostFacts f;
+        f.arch = "loongarch64";
+        f.lvz = f.lsx = f.lbt = f.kvmExists = f.kvmUsable = f.kvmHasLbt = true;
+        f.memoryMb = 32000;
+        f.diskFreeMb = 100000;
+        f.gpus = {{"/dev/dri/renderD128", "amdgpu"}};
+        for (const CheckResult& r : checkHost(f)) QVERIFY2(r.level == CheckResult::Ok, qPrintable(r.id));
+        f.kvmUsable = false;
+        QVERIFY(!canRun(checkHost(f)));
+        bool fixable = false;
+        for (const CheckResult& r : checkHost(f)) fixable |= r.fixable;
+        QVERIFY(fixable);
+        f.kvmUsable = true;
+        f.kvmHasLbt = false;
+        f.gpus.clear();
+        QVERIFY(canRun(checkHost(f)));
+    }
+};
+
+QTEST_GUILESS_MAIN(CoreTest)
+#include "core_test.moc"

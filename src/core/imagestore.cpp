@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "imagestore.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QNetworkReply>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QThreadPool>
+#include <QTimer>
+#include <algorithm>
+
+namespace avm {
+
+namespace {
+
+constexpr int kMaxAttempts = 5;
+
+// The version names a directory.
+bool isVersion(const QString& v) {
+    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"));
+    return re.match(v).hasMatch();
+}
+
+}  // namespace
+
+qint64 ImageManifest::totalSize() const {
+    qint64 n = 0;
+    for (const File& f : files) n += f.size;
+    return n;
+}
+
+std::optional<ImageManifest> ImageManifest::parse(const QByteArray& json, const QUrl& base, QString* error) {
+    const auto bad = [error](const QString& e) {
+        if (error) *error = QStringLiteral("镜像清单不对：") + e;
+        return std::nullopt;
+    };
+    QJsonParseError pe;
+    const QJsonDocument doc = QJsonDocument::fromJson(json, &pe);
+    if (!doc.isObject()) return bad(pe.errorString());
+    const QJsonObject o = doc.object();
+    if (o["format"].toInt() != 1) return bad(QStringLiteral("格式版本不认识，请更新程序"));
+    ImageManifest m;
+    m.version = o["version"].toString();
+    m.notes = o["notes"].toString();
+    if (!isVersion(m.version)) return bad(QStringLiteral("版本号"));
+    const QJsonArray files = o["files"].toArray();
+    for (const char* name : kFiles) {
+        File f;
+        for (const QJsonValue& v : files) {
+            if (v["name"].toString() != QLatin1String(name)) continue;
+            f.name = QString::fromLatin1(name);
+            f.url = base.resolved(QUrl(v["url"].toString(f.name)));
+            f.size = v["size"].toInteger();
+            f.sha256 = v["sha256"].toString().toLatin1().toLower();
+        }
+        if (f.name.isEmpty() || f.size <= 0 || f.sha256.size() != 64)
+            return bad(QString::fromLatin1(name));
+        m.files.append(f);
+    }
+    return m;
+}
+
+ImageStore::ImageStore(const QString& directory, QObject* parent) : QObject(parent), directory_(directory) {
+    network_.setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy);
+    network_.setTransferTimeout(30000);
+}
+
+ImageStore::~ImageStore() {
+    cancel();
+    QThreadPool::globalInstance()->waitForDone();  // installLocal() uses this object
+}
+
+QString ImageStore::currentVersion() const {
+    QFile f(directory_ + QStringLiteral("/current"));
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    const QString v = QString::fromUtf8(f.readAll()).trimmed();
+    return versions().contains(v) ? v : QString();
+}
+
+QString ImageStore::currentDirectory() const {
+    const QString v = currentVersion();
+    return v.isEmpty() ? v : directory_ + u'/' + v;
+}
+
+bool ImageStore::setCurrent(const QString& version, QString* error) {
+    QSaveFile f(directory_ + QStringLiteral("/current"));
+    if (f.open(QIODevice::WriteOnly)) {
+        f.write(version.toUtf8() + '\n');
+        if (f.commit()) return true;
+    }
+    if (error) *error = f.errorString();
+    return false;
+}
+
+QStringList ImageStore::versions() const {
+    QStringList found;
+    for (const QString& d : QDir(directory_).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time)) {
+        if (!isVersion(d)) continue;
+        if (std::all_of(std::begin(ImageManifest::kFiles), std::end(ImageManifest::kFiles), [&](const char* n) {
+                return QFileInfo::exists(directory_ + u'/' + d + u'/' + QLatin1String(n));
+            }))
+            found.append(d);
+    }
+    return found;
+}
+
+bool ImageStore::remove(const QString& version) {
+    if (!isVersion(version) || version == currentVersion()) return false;
+    return QDir(directory_ + u'/' + version).removeRecursively();
+}
+
+// Starts with a dot, which no version does.
+QString ImageStore::partDirectory() const { return directory_ + QStringLiteral("/.part-") + manifest_.version; }
+
+void ImageStore::fetchManifest(const QUrl& url) {
+    if (busy_) return;
+    busy_ = true;
+    auto* r = network_.get(QNetworkRequest(url));
+    reply_ = r;
+    connect(r, &QNetworkReply::finished, this, [this, r] {
+        r->deleteLater();
+        if (!busy_ || reply_ != r) return;
+        busy_ = false;
+        if (r->error() != QNetworkReply::NoError) {
+            emit failed(QStringLiteral("下载镜像清单失败：") + r->errorString());
+            return;
+        }
+        QString error;
+        if (const auto m = ImageManifest::parse(r->readAll(), r->url(), &error))
+            emit manifestReady(*m);
+        else
+            emit failed(error);
+    });
+}
+
+void ImageStore::install(const ImageManifest& manifest) {
+    if (busy_) return;
+    manifest_ = manifest;
+    if (!QDir().mkpath(partDirectory())) {
+        emit failed(QStringLiteral("不能创建目录 ") + partDirectory());
+        return;
+    }
+    busy_ = true;
+    index_ = -1;
+    before_ = 0;
+    nextFile();
+}
+
+void ImageStore::nextFile() {
+    if (++index_ == manifest_.files.size()) {
+        finishInstall();
+        return;
+    }
+    attempts_ = 0;
+    const ImageManifest::File& f = manifest_.files[index_];
+    file_ = std::make_unique<QFile>(partDirectory() + u'/' + f.name);
+    if (!file_->open(QIODevice::ReadWrite)) {
+        fail(file_->errorString());
+        return;
+    }
+    if (file_->size() > f.size) file_->resize(0);
+    // What an earlier run has already got is part of the hash. Files are up to 1.5 GB, so let the window live.
+    hash_.reset();
+    const auto hashSome = [this](auto&& self) -> void {
+        if (!busy_ || !file_) return;
+        const QByteArray b = file_->read(8 * 1024 * 1024);
+        if (b.isEmpty()) {
+            startDownload();
+            return;
+        }
+        hash_.addData(b);
+        QTimer::singleShot(0, this, [self] { self(self); });
+    };
+    hashSome(hashSome);
+}
+
+void ImageStore::startDownload() {
+    const ImageManifest::File& f = manifest_.files[index_];
+    const qint64 have = file_->size();
+    if (have == f.size) {
+        finishFile();
+        return;
+    }
+    QNetworkRequest request(f.url);
+    // Otherwise Qt would unpack what the server packs, and the range would not fit.
+    request.setRawHeader("Accept-Encoding", "identity");
+    if (have > 0) request.setRawHeader("Range", "bytes=" + QByteArray::number(have) + '-');
+    auto* r = network_.get(request);
+    reply_ = r;
+    r->setReadBufferSize(16 * 1024 * 1024);
+    connect(r, &QNetworkReply::metaDataChanged, this, [this, r, have] {
+        if (reply_ != r || have == 0) return;
+        // The server sends the whole file instead of the rest.
+        if (r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200) {
+            file_->resize(0);
+            file_->seek(0);
+            hash_.reset();
+        }
+    });
+    connect(r, &QNetworkReply::readyRead, this, &ImageStore::readReply);
+    connect(r, &QNetworkReply::finished, this, [this, r] {
+        r->deleteLater();
+        if (reply_ != r || !busy_) return;
+        readReply();
+        if (!busy_) return;
+        const bool complete = file_->size() == manifest_.files[index_].size;
+        if (complete) {
+            finishFile();
+        } else if (++attempts_ < kMaxAttempts) {
+            QTimer::singleShot(1000 * attempts_, this, [this] {
+                if (busy_) startDownload();
+            });
+        } else {
+            fail(QStringLiteral("下载失败：") + (r->error() != QNetworkReply::NoError
+                                                  ? r->errorString()
+                                                  : QStringLiteral("文件不完整")));
+        }
+    });
+}
+
+void ImageStore::readReply() {
+    const int status = reply_->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status != 200 && status != 206 && status != 0) return;  // an error page
+    const QByteArray b = reply_->readAll();
+    if (b.isEmpty()) return;
+    if (file_->size() + b.size() > manifest_.files[index_].size) {
+        fail(QStringLiteral("服务器上的文件和清单不一致"));
+        return;
+    }
+    if (file_->write(b) != b.size()) {
+        fail(file_->errorString());
+        return;
+    }
+    hash_.addData(b);
+    attempts_ = 0;
+    emit progress(before_ + file_->size(), manifest_.totalSize());
+}
+
+void ImageStore::finishFile() {
+    const ImageManifest::File& f = manifest_.files[index_];
+    if (hash_.result().toHex() != f.sha256) {
+        // Broken data must not stay for the next attempt.
+        file_->resize(0);
+        fail(QStringLiteral("%1 校验失败，请重新下载").arg(f.name));
+        return;
+    }
+    if (!file_->flush()) {
+        fail(file_->errorString());
+        return;
+    }
+    file_.reset();
+    before_ += f.size;
+    emit progress(before_, manifest_.totalSize());
+    nextFile();
+}
+
+void ImageStore::finishInstall() {
+    busy_ = false;
+    const QString target = directory_ + u'/' + manifest_.version;
+    QDir old(target);
+    if (old.exists() && !old.removeRecursively()) {
+        emit failed(QStringLiteral("不能替换 ") + target);
+        return;
+    }
+    QString error;
+    if (!QDir().rename(partDirectory(), target) || !setCurrent(manifest_.version, &error)) {
+        emit failed(QStringLiteral("不能启用新镜像 ") + error);
+        return;
+    }
+    emit installed(manifest_.version);
+}
+
+void ImageStore::installLocal(const QString& source, const QString& version) {
+    if (busy_) return;
+    if (!isVersion(version)) {
+        emit failed(QStringLiteral("版本号只能用字母、数字、点和横线"));
+        return;
+    }
+    qint64 total = 0;
+    for (const char* n : ImageManifest::kFiles) {
+        const QFileInfo f(source + u'/' + QLatin1String(n));
+        if (!f.isFile()) {
+            emit failed(QStringLiteral("这个目录里没有 ") + QLatin1String(n));
+            return;
+        }
+        total += f.size();
+    }
+    busy_ = true;
+    manifest_ = {};
+    manifest_.version = version;
+    const QString part = partDirectory();
+    QDir(part).removeRecursively();
+    QDir().mkpath(part);
+    // Copying takes a while; QFile::copy clones on file systems that can.
+    QThreadPool::globalInstance()->start([this, source, part, total] {
+        qint64 done = 0;
+        QString error;
+        for (const char* n : ImageManifest::kFiles) {
+            const QString name = QLatin1String(n);
+            QFile f(source + u'/' + name);
+            if (!f.copy(part + u'/' + name)) {
+                error = name + QStringLiteral(": ") + f.errorString();
+                break;
+            }
+            done += f.size();
+            QMetaObject::invokeMethod(this, [this, done, total] { emit progress(done, total); });
+        }
+        QMetaObject::invokeMethod(this, [this, error] {
+            if (!busy_) return;
+            if (error.isEmpty())
+                finishInstall();
+            else
+                fail(error);
+        });
+    });
+}
+
+void ImageStore::fail(const QString& error) {
+    busy_ = false;
+    file_.reset();
+    if (reply_) {
+        QNetworkReply* r = reply_;
+        reply_ = nullptr;
+        r->abort();
+    }
+    emit failed(error);
+}
+
+void ImageStore::cancel() {
+    if (!busy_) return;
+    busy_ = false;
+    file_.reset();  // what is there stays for the next attempt
+    if (reply_) {
+        QNetworkReply* r = reply_;
+        reply_ = nullptr;
+        r->abort();
+        r->deleteLater();
+    }
+}
+
+}  // namespace avm

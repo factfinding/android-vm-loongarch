@@ -28,6 +28,7 @@ void prepareUi() {
 }
 
 bool loadUi(QQmlApplicationEngine* engine) {
+    QGuiApplication::setWindowIcon(IconProvider::appIcon());
     engine->addImageProvider(QStringLiteral("icon"), new IconProvider);
     engine->loadFromModule("AndroidVm", "Main");
     return !engine->rootObjects().isEmpty();

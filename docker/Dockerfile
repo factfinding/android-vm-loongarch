@@ -31,5 +31,6 @@ RUN cd /tmp && tar xf q.tar.xz && cd qemu-* \
     && make -j6 && make install && rm -rf /tmp/*
 
 FROM base
+RUN dnf -y install patchelf && dnf clean all
 COPY --from=qemu /opt/qemu /opt/qemu
 ENV PATH=/opt/qemu/bin:$PATH LANG=C.UTF-8

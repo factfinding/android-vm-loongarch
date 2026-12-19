@@ -28,7 +28,7 @@ Paths Paths::standard() {
 QString Paths::qemu() const {
     const QString own = qEnvironmentVariable("AVM_QEMU");
     if (!own.isEmpty()) return own;
-    return program + QStringLiteral("/qemu/bin/qemu-system-loongarch64");
+    return program + QStringLiteral("/bin/qemu-system-") + QSysInfo::currentCpuArchitecture();
 }
 
 QString Paths::qemuImg() const { return QFileInfo(qemu()).path() + QStringLiteral("/qemu-img"); }

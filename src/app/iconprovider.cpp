@@ -28,4 +28,13 @@ QImage IconProvider::requestImage(const QString& id, QSize* size, const QSize& r
     return image;
 }
 
+QIcon IconProvider::appIcon() {
+    QIcon icon;
+    for (int side : {16, 24, 32, 48, 64, 128, 256}) {
+        const QImage i = IconProvider().requestImage(QStringLiteral("app/000000"), nullptr, {side, side});
+        icon.addPixmap(QPixmap::fromImage(i));
+    }
+    return icon;
+}
+
 }  // namespace avm

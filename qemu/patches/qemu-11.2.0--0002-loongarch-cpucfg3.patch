@@ -1,0 +1,24 @@
+target/loongarch/kvm: take only the CPUCFG3 bits that KVM accepts
+
+The "host" CPU copies the memory order bits of CPUCFG3 from the processor. KVM in Linux 6.18 does not know them and
+refuses the whole word, so QEMU ends with "Failed to put registers after init: Invalid argument" (seen on a 3A6000
+with deepin 25). kvm_cpu_check_misc_v1_1() asked KVM for its mask, but used it for DBAR_HINTS only.
+
+--- a/target/loongarch/kvm/kvm.c
++++ b/target/loongarch/kvm/kvm.c
+@@ -1300,10 +1300,11 @@
+         val = 0;
+     }
+ 
+-    data = cpu->env.cpucfg[3];
+-    val &= data;
+-    field = FIELD_EX32((uint32_t)val, CPUCFG3, DBAR_HINTS);
+-    data  = FIELD_DP32(data, CPUCFG3, DBAR_HINTS, field);
++    /* DBAR_HINTS and the memory order bits above it: all of them are new in LA 1.1 */
++    data = R_CPUCFG3_DBAR_HINTS_MASK |
++           R_CPUCFG3_ALDORDER_CAP_MASK | R_CPUCFG3_ASTORDER_CAP_MASK | R_CPUCFG3_SLDORDER_CAP_MASK |
++           R_CPUCFG3_ALDORDER_STA_MASK | R_CPUCFG3_ASTORDER_STA_MASK | R_CPUCFG3_SLDORDER_STA_MASK;
++    data = cpu->env.cpucfg[3] & (~data | (uint32_t)val);
+     cpu->env.cpucfg[3] = data;
+     return 0;
+ }

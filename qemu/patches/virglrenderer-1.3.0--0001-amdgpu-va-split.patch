@@ -1,0 +1,54 @@
+--- a/src/drm/amdgpu/amdgpu_renderer.c
++++ b/src/drm/amdgpu/amdgpu_renderer.c
+@@ -569,6 +569,39 @@
+    return ret;
+ }
+ 
++/* The amdgpu driver of a host whose pages are larger than 4 KiB cannot map a GTT
++ * buffer whose size is not a multiple of the host's page size: when 5 to 7 GPU
++ * pages (of 4 KiB, on a 16 KiB host) are left, amdgpu_vm_update_range() takes
++ * two whole host pages and hits the BUG_ON() in amdgpu_res_next(), which kills
++ * this process. Guests with 4 KiB pages ask for such sizes. Map the whole host
++ * pages and the rest separately. Unmapping looks up the start address, so it
++ * has to be split in the same way.
++ */
++static int
++amdgpu_bo_va_op_host_pages(struct amdgpu_context *ctx, struct amdgpu_object *obj,
++                           const struct amdgpu_ccmd_bo_va_op_req *req)
++{
++   amdgpu_bo_handle bo = obj ? obj->bo : NULL;
++   const uint64_t rest = req->vm_map_size % getpagesize();
++   const uint64_t whole = req->vm_map_size - rest;
++   int ret, ret2;
++
++   if (!bo || !rest || !whole || req->op == AMDGPU_VA_OP_CLEAR)
++      return amdgpu_bo_va_op_raw(ctx->dev, bo, req->offset, req->vm_map_size, req->va,
++                                 req->flags, req->op);
++
++   ret = amdgpu_bo_va_op_raw(ctx->dev, bo, req->offset, whole, req->va, req->flags, req->op);
++   if (ret && req->op != AMDGPU_VA_OP_UNMAP)
++      return ret;
++
++   ret2 = amdgpu_bo_va_op_raw(ctx->dev, bo, req->offset + whole, rest, req->va + whole,
++                              req->flags, req->op);
++   if (ret2 && req->op != AMDGPU_VA_OP_UNMAP)
++      amdgpu_bo_va_op_raw(ctx->dev, bo, req->offset, whole, req->va, 0, AMDGPU_VA_OP_UNMAP);
++
++   return ret ? ret : ret2;
++}
++
+ static int
+ amdgpu_ccmd_bo_va_op(struct drm_context *dctx, struct vdrm_ccmd_req *hdr)
+ {
+@@ -601,10 +634,7 @@
+       }
+    }
+ 
+-   rsp->ret = amdgpu_bo_va_op_raw(
+-      ctx->dev, obj ? obj->bo : NULL, req->offset, req->vm_map_size, req->va,
+-      req->flags,
+-      req->op);
++   rsp->ret = amdgpu_bo_va_op_host_pages(ctx, obj, req);
+    if (rsp->ret) {
+       if (ctx->shmem)
+          ctx->shmem->async_error++;

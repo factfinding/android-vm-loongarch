@@ -1,9 +1,49 @@
 # 安卓虚拟机
 
-在龙架构（LoongArch）的 Linux 上运行安卓：安卓在自己的虚拟机里，有自己的内核，不依赖宿主机的 binder 或容器。
-这个仓库是桌面程序。安卓镜像、安卓里的服务和 QEMU 的补丁在别处。
+在龙架构（LoongArch）的 Linux 上运行安卓应用和游戏。安卓 16 在自己的虚拟机里，有自己的内核，
+所以不需要电脑的内核带 binder，也不要求 4 KiB 页面。ARM64 应用由内置的翻译器 Berberis 运行。
 
-名字还没有定，只写在 [src/core/appinfo.h](src/core/appinfo.h) 里。
+这是测试版，只在很少的电脑上试过，见[已知问题](#已知问题)。
+
+## 安装
+
+在[发布页](https://github.com/factfinding/android-vm-loongarch/releases)下载对应的安装包：
+
+| 系统 | 安装包 |
+|---|---|
+| AOSC OS | `android-vm_版本_loongarch64.deb` |
+| Debian（forky）、deepin 25 | `android-vm_版本_loong64.deb` |
+
+```bash
+sudo apt install ./android-vm_0.1.0_loongarch64.deb   # AOSC OS
+sudo apt install ./android-vm_0.1.0_loong64.deb       # Debian、deepin
+```
+
+然后从应用菜单打开“安卓虚拟机”。第一次会下载约 1.7 GB 的安卓镜像，中断后可以接着下。
+APK 可以拖进窗口安装，也可以在文件管理器里用右键菜单打开。
+
+需要：
+
+- 支持硬件虚拟化（LVZ）的龙架构处理器，系统内核开启了 KVM（有 `/dev/kvm`）；
+- 新世界系统，glibc 2.38 以上；
+- 建议 16 GB 内存。虚拟机默认用一半，最多 8 GB，可以在设置里改。
+
+数据都在 `~/.local/share/android-vm`，卸载程序不会删除它们。
+
+## 已知问题
+
+- 完整试用只在一台电脑上做过：3A6000、AMD RX 480、AOSC OS。在 Debian forky 和 deepin 25 的干净系统里装过并启动过安卓，
+  但没有在真正的 deepin 桌面上试过。
+- AMD 以外的显卡用转发方式，还没有在 Intel 或 NVIDIA 显卡上试过。欢迎在 Issues 里反馈。
+- 还没有按键映射、手柄、电脑输入法和共享文件夹。
+
+## 相关的源码
+
+- 安卓镜像和它的源码改动：[waydroid-loongarch64-builds](https://github.com/factfinding/waydroid-loongarch64-builds/releases/tag/android-vm)
+  里的 `source-*.tar.gz`，包括虚拟机内核的补丁和安卓里的服务。
+- 安装包自带的 QEMU 和 virglrenderer：[qemu](qemu) 里有我们的补丁和编译脚本。
+
+下面是给开发者看的。
 
 ## 结构
 
@@ -15,12 +55,13 @@
 | `docs` | [和安卓里的服务之间的协议](docs/agent-protocol.md)、[交给安卓的设置](docs/android-properties.md) |
 | `tests` | 测试，以及代替安卓的小系统 |
 | `packaging` | 安装包里的桌面文件、权限规则和脚本 |
+| `qemu` | 安装包自带的 QEMU 和 virglrenderer 的补丁、编译脚本 |
 
 QEMU 不是程序的子进程：程序退出或崩溃后虚拟机继续运行，下次打开程序会接上。
 
-## 安卓镜像
+## 镜像的下载
 
-第一次启动时下载，约 1.7 GB。程序先取 `src/core/appinfo.h` 里 `kManifestUrl` 的清单，再按清单下载四个文件并校验，中断后接着下。
+程序先取 `src/core/appinfo.h` 里 `kManifestUrl` 的清单，再按清单下载四个文件并校验，中断后接着下。
 发布新镜像：把四个文件按 `scripts/manifest.py` 说的带版本号命名，用它生成 `manifest.json`，先传镜像，最后换清单。
 
 ## 编译和测试
@@ -35,9 +76,9 @@ scripts/dev.sh test     # 编译并运行测试
 测试会用 QEMU 启动一个几 MB 的小系统，检查画面、触摸、按键、传文件、关机、重启和崩溃的处理。
 没有显卡的地方只能测软件绘制，3D 画面要在真机上看。
 
-## 安装包
+## 制作安装包
 
-在龙架构上先做出独立的程序目录，再打包：
+在龙架构上先用 `qemu/build.sh` 编译 QEMU（说明在脚本开头），再做出独立的程序目录，最后打包：
 
 ```bash
 scripts/bundle.py 编译目录 输出目录        # 在容器里；带上 Qt、QEMU 和各自的许可证
@@ -71,3 +112,8 @@ Intel 也有直通，但只支持 `i915` 驱动，而龙架构的内核里只有
 | `AVM_QEMU` | 用别的 QEMU；它必须带 D-Bus display |
 | `AVM_MANIFEST_URL` | 换安卓镜像的下载地址 |
 | `AVM_ANY_ARCH` | 在别的处理器上也允许启动，只用来测试 |
+
+## 许可证
+
+本仓库的代码是 [GPL-3.0 或更新版本](LICENSE)。安装包里的 QEMU（GPL-2.0）、virglrenderer（MIT）、Qt（LGPL-3.0）和其他库
+沿用各自的许可证，清单和原文在 `/usr/lib/android-vm/share/licenses`。

@@ -88,7 +88,8 @@ def licenses(out, files, qemu):
             if os.path.isfile(text):
                 copy(text, f'{target}/{name}/{os.path.basename(text)}')
     with open(target + '/LIST.txt', 'w') as f:
-        f.write('Packages of openEuler whose libraries are here\n\n' + ''.join(sorted(lines)))
+        f.write('Packages of openEuler 24.03 LTS whose libraries are here. Their sources:\n'
+                'https://repo.openeuler.org/openEuler-24.03-LTS-SP4/source/ and .../update/source/\n\n' + ''.join(sorted(lines)))
 
 
 def main(build, out, *tests):

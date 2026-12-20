@@ -18,6 +18,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NAME = 'android-vm'
+HOMEPAGE = 'https://github.com/factfinding/android-vm-loongarch'
 HOME = f'usr/lib/{NAME}'
 SYSTEMS = {
     'aosc': ('loongarch64',
@@ -103,7 +104,7 @@ def main(bundle, out):
         for system, (arch, depends, recommends) in SYSTEMS.items():
             control = Tar(f'{temp}/{system}.tar', mtime)
             control.text('control', f'Package: {NAME}\nVersion: {version}\nArchitecture: {arch}\n'
-                         f'Maintainer: android-vm-app contributors <noreply@localhost>\nInstalled-Size: {size // 1024}\n'
+                         f'Maintainer: factfinding <factfinding@users.noreply.github.com>\nHomepage: {HOMEPAGE}\nInstalled-Size: {size // 1024}\n'
                          f'Depends: {depends}\nRecommends: {recommends}\nSection: misc\nPriority: optional\n'
                          'Description: Android in a virtual machine with its own kernel\n'
                          ' Runs Android applications and games in a window. It brings its own QEMU and needs\n'

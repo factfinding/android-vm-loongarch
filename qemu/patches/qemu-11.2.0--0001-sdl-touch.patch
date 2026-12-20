@@ -1,0 +1,315 @@
+diff -ru a/include/ui/input.h b/include/ui/input.h
+--- a/include/ui/input.h	2026-12-18 19:29:00.442346721 -0800
++++ b/include/ui/input.h	2026-12-18 19:29:00.432942562 -0800
+@@ -74,6 +74,7 @@
+                                uint32_t button_old, uint32_t button_new);
+ 
+ bool qemu_input_is_absolute(const QemuConsole *con);
++bool qemu_input_is_touch_only(const QemuConsole *con);
+ int qemu_input_scale_axis(int value,
+                           int min_in, int max_in,
+                           int min_out, int max_out);
+diff -ru a/ui/input.c b/ui/input.c
+--- a/ui/input.c	2026-12-18 19:29:00.442462210 -0800
++++ b/ui/input.c	2026-12-18 19:29:00.436950483 -0800
+@@ -473,7 +473,18 @@
+ 
+     s = qemu_input_find_handler(INPUT_EVENT_MASK_REL | INPUT_EVENT_MASK_ABS,
+                                 con);
+-    return (s != NULL) && (s->handler->mask & INPUT_EVENT_MASK_ABS);
++    if (s == NULL) {
++        return qemu_input_is_touch_only(con);
++    }
++    return s->handler->mask & INPUT_EVENT_MASK_ABS;
++}
++
++/* The guest has a touch screen and no mouse or tablet. */
++bool qemu_input_is_touch_only(const QemuConsole *con)
++{
++    return !qemu_input_find_handler(INPUT_EVENT_MASK_REL | INPUT_EVENT_MASK_ABS,
++                                    con) &&
++           qemu_input_find_handler(INPUT_EVENT_MASK_MTT, con);
+ }
+ 
+ uint32_t qemu_input_get_leds_mask(const QemuConsole *con)
+diff -ru a/ui/sdl2.c b/ui/sdl2.c
+--- a/ui/sdl2.c	2026-12-18 19:29:00.442586830 -0800
++++ b/ui/sdl2.c	2026-12-18 19:29:00.458601063 -0800
+@@ -25,7 +25,11 @@
+ 
+ #include "qemu/osdep.h"
+ #include "qemu/module.h"
++#include <math.h>
+ #include "qemu/cutils.h"
++#include "qemu/error-report.h"
++#include "qapi/error.h"
++#include "standard-headers/linux/input.h"
+ #include "ui/console.h"
+ #include "ui/input.h"
+ #include "ui/sdl2.h"
+@@ -33,6 +37,7 @@
+ #include "system/runstate-action.h"
+ #include "system/system.h"
+ #include "qemu/log.h"
++#include "qemu/timer.h"
+ #include "qemu-main.h"
+ 
+ #ifdef CONFIG_X11
+@@ -312,6 +317,222 @@
+     }
+ }
+ 
++/*
++ * A guest with a touch screen only: the left button is one finger, the right
++ * button is the Back key, the wheel drags with one finger, and Ctrl and the
++ * wheel move two fingers apart or together.
++ */
++#define GESTURE_INTERVAL_MS 8
++/* Android starts no fling when the finger has rested for 40 ms. */
++#define GESTURE_REST_MS 80
++
++static struct touch_slot touch_slots[INPUT_EVENT_SLOTS_MAX];
++static bool touch_finger;
++
++static struct {
++    QEMUTimer *timer;
++    struct sdl2_console *scon;
++    bool active;
++    bool pinch;
++    double x, y;        /* where the finger started, or the middle of two */
++    double base;        /* distance of the two fingers from the middle */
++    double dx, dy;      /* travel so far; dx is the change of base in a pinch */
++    double to_x, to_y;  /* travel still to go */
++    int64_t moved;
++} gesture;
++
++static void touch_send(struct sdl2_console *scon, int slot, double x, double y,
++                       InputMultiTouchType type)
++{
++    static bool initialized;
++    Error *err = NULL;
++    int i;
++
++    if (!initialized) {
++        for (i = 0; i < INPUT_EVENT_SLOTS_MAX; i++) {
++            touch_slots[i].tracking_id = -1;
++        }
++        initialized = true;
++    }
++    qemu_input_touch_event(scon->dcl.con, touch_slots, slot,
++                           surface_width(scon->surface),
++                           surface_height(scon->surface), x, y, type, &err);
++    if (err) {
++        warn_report_err(err);
++    }
++}
++
++static void touch_release(struct sdl2_console *scon)
++{
++    qemu_input_queue_btn(scon->dcl.con, INPUT_BUTTON_TOUCH, false);
++    qemu_input_event_sync();
++}
++
++static void gesture_send(InputMultiTouchType type)
++{
++    if (gesture.pinch) {
++        double d = gesture.base + gesture.dx;
++
++        touch_send(gesture.scon, 1, gesture.x + d, gesture.y, type);
++        touch_send(gesture.scon, 0, gesture.x - d, gesture.y, type);
++    } else {
++        touch_send(gesture.scon, 0, gesture.x + gesture.dx,
++                   gesture.y + gesture.dy, type);
++    }
++}
++
++static void gesture_begin(void)
++{
++    /* The guest ignores the first few pixels of a drag. */
++    double slop = surface_height(gesture.scon->surface) / 90.0;
++
++    gesture.dx = gesture.dy = 0;
++    if (gesture.to_x) {
++        gesture.to_x += gesture.to_x > 0 ? slop : -slop;
++    }
++    if (gesture.to_y) {
++        gesture.to_y += gesture.to_y > 0 ? slop : -slop;
++    }
++    if (gesture.pinch) {
++        gesture.base = surface_height(gesture.scon->surface) *
++                       (gesture.to_x > 0 ? 0.2 : 0.4);
++    }
++    gesture.active = true;
++    gesture.moved = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
++    gesture_send(INPUT_MULTI_TOUCH_TYPE_BEGIN);
++}
++
++static void gesture_end(void)
++{
++    if (gesture.active) {
++        gesture.active = false;
++        timer_del(gesture.timer);
++        gesture_send(INPUT_MULTI_TOUCH_TYPE_END);
++        touch_release(gesture.scon);
++    }
++}
++
++/* A part of the way to go, so that the movement is smooth. */
++static double gesture_step(double *to)
++{
++    double step = fabs(*to) < 2 ? *to : *to * 0.3;
++
++    *to -= step;
++    return step;
++}
++
++static void gesture_tick(void *opaque)
++{
++    int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
++    int w = surface_width(gesture.scon->surface);
++    int h = surface_height(gesture.scon->surface);
++    bool outside;
++
++    if (gesture.to_x || gesture.to_y) {
++        gesture.dx += gesture_step(&gesture.to_x);
++        gesture.dy += gesture_step(&gesture.to_y);
++        gesture.moved = now;
++        if (gesture.pinch) {
++            double d = gesture.base + gesture.dx;
++
++            outside = d < h * 0.13 || d > h * 0.45;
++        } else {
++            double x = gesture.x + gesture.dx, y = gesture.y + gesture.dy;
++
++            outside = x < w * 0.01 || x > w * 0.99 ||
++                      y < h * 0.02 || y > h * 0.98;
++        }
++        if (outside) {
++            /* No room left: lift the fingers and start again. */
++            double to_x = gesture.to_x, to_y = gesture.to_y;
++
++            gesture_end();
++            gesture.to_x = to_x;
++            gesture.to_y = to_y;
++            if (!to_x && !to_y) {
++                return;
++            }
++            gesture_begin();
++        } else {
++            gesture_send(INPUT_MULTI_TOUCH_TYPE_UPDATE);
++        }
++    } else if (now - gesture.moved >= GESTURE_REST_MS) {
++        gesture_end();
++        return;
++    }
++    timer_mod(gesture.timer, now + GESTURE_INTERVAL_MS);
++}
++
++/* right and down: how far the wheel turned, in notches */
++static void sdl_send_touch_wheel(struct sdl2_console *scon, int x, int y,
++                                 double right, double down, bool pinch)
++{
++    int w = surface_width(scon->surface), h = surface_height(scon->surface);
++
++    if (touch_finger || (!right && !down)) {
++        return;
++    }
++    if (gesture.active && (gesture.pinch != pinch || gesture.scon != scon)) {
++        gesture_end();
++    }
++    if (!gesture.active) {
++        /* Keep away from the edges, where the guest has its own gestures. */
++        double edge_x = pinch ? MIN(h * 0.46, w / 2) : w / 32.0;
++        double edge_y = h / 12.0;
++
++        gesture.scon = scon;
++        gesture.pinch = pinch;
++        gesture.x = MIN(MAX(x, edge_x), w - edge_x);
++        gesture.y = MIN(MAX(y, edge_y), h - edge_y);
++        gesture.to_x = gesture.to_y = 0;
++    }
++    if (pinch) {
++        gesture.to_x -= down * h * 0.05;
++    } else {
++        gesture.to_x -= right * h * 0.1;
++        gesture.to_y -= down * h * 0.1;
++    }
++    if (!gesture.active) {
++        if (!gesture.to_x && !gesture.to_y) {
++            return;
++        }
++        if (!gesture.timer) {
++            gesture.timer = timer_new_ms(QEMU_CLOCK_REALTIME, gesture_tick,
++                                         NULL);
++        }
++        gesture_begin();
++        timer_mod(gesture.timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) +
++                                 GESTURE_INTERVAL_MS);
++    }
++}
++
++static void sdl_send_touch_event(struct sdl2_console *scon, int x, int y,
++                                 int state)
++{
++    static bool back;
++    bool left = state & SDL_BUTTON(SDL_BUTTON_LEFT);
++    bool right = state & SDL_BUTTON(SDL_BUTTON_RIGHT);
++
++    if (right != back) {
++        qemu_input_event_send_key_linux(scon->dcl.con, KEY_BACK, right);
++        back = right;
++    }
++
++    if (!left && !touch_finger) {
++        return;
++    }
++    if (!left) {
++        touch_send(scon, 0, x, y, INPUT_MULTI_TOUCH_TYPE_END);
++        touch_release(scon);
++    } else if (touch_finger) {
++        touch_send(scon, 0, x, y, INPUT_MULTI_TOUCH_TYPE_UPDATE);
++    } else {
++        gesture_end();
++        touch_send(scon, 0, x, y, INPUT_MULTI_TOUCH_TYPE_BEGIN);
++    }
++    touch_finger = left;
++}
++
+ static void sdl_send_mouse_event(struct sdl2_console *scon, int dx, int dy,
+                                  int x, int y, int state)
+ {
+@@ -324,6 +545,11 @@
+     };
+     static uint32_t prev_state;
+ 
++    if (qemu_input_is_touch_only(scon->dcl.con)) {
++        sdl_send_touch_event(scon, x, y, state);
++        return;
++    }
++
+     if (prev_state != state) {
+         qemu_input_update_buttons(scon->dcl.con, bmap, prev_state, state);
+         prev_state = state;
+@@ -571,6 +797,22 @@
+     if (!scon || !qemu_console_is_graphic(scon->dcl.con)) {
+         return;
+     }
++    if (qemu_input_is_touch_only(scon->dcl.con)) {
++        int scr_w, scr_h, x, y;
++#if SDL_VERSION_ATLEAST(2, 0, 18)
++        double right = wev->preciseX, up = wev->preciseY;
++#else
++        double right = wev->x, up = wev->y;
++#endif
++
++        SDL_GetMouseState(&x, &y);
++        SDL_GetWindowSize(scon->real_window, &scr_w, &scr_h);
++        sdl_send_touch_wheel(scon,
++                             (int64_t)x * surface_width(scon->surface) / scr_w,
++                             (int64_t)y * surface_height(scon->surface) / scr_h,
++                             right, -up, SDL_GetModState() & KMOD_CTRL);
++        return;
++    }
+ 
+     if (wev->y > 0) {
+         btn = INPUT_BUTTON_WHEEL_UP;

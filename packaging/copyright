@@ -1,10 +1,13 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: android-vm
+Source: https://github.com/factfinding/android-vm-loongarch
 Comment: The program, its own QEMU and the libraries that both need are in /usr/lib/android-vm.
  They are separate works with their own licenses. /usr/lib/android-vm/share/licenses has the list
- with the versions (LIST.txt), the license texts and our changes to QEMU and virglrenderer.
+ with the versions (LIST.txt), the license texts and our changes to QEMU and virglrenderer. The
+ releases of the source repository also have the source archives of QEMU and virglrenderer.
 
 Files: *
-Copyright: 2026 the authors of android-vm-app
+Copyright: 2026 the authors of android-vm
 License: GPL-3.0-or-later
 
 Files: usr/lib/android-vm/bin/qemu-* usr/lib/android-vm/share/qemu/*

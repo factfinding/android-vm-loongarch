@@ -59,6 +59,10 @@ public:
             backend_.installDirectory(QUrl::fromLocalFile(rest));
             if (!QTest::qWaitFor([&] { return !backend_.isInstalling(); }, 120000)) r = "TIMEOUT";
             r += " " + backend_.imageVersion();
+        } else if (a[0] == "download") {
+            backend_.download();
+            if (!QTest::qWaitFor([&] { return !backend_.isInstalling(); }, 3600000)) r = "TIMEOUT";
+            r += " " + backend_.imageVersion();
         } else if (a[0] == "set") {
             const QString v = line.section(u' ', 2);
             bool isNumber = false;

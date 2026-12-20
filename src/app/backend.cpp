@@ -77,6 +77,11 @@ Backend::Backend(const Paths& paths, QObject* parent)
     });
 
     connect(&images_, &ImageStore::manifestReady, this, [this](const ImageManifest& m) {
+        if (m.version == images_.currentVersion()) {
+            setInstall(false, 1, {});
+            emit message(QStringLiteral("安卓 %1 已经是最新的").arg(m.version), false);
+            return;
+        }
         setInstall(true, 0, QStringLiteral("正在下载安卓 %1（%2）").arg(m.version, gigabytes(m.totalSize())));
         images_.install(m);
     });

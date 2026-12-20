@@ -18,6 +18,11 @@
 
 QEMU 不是程序的子进程：程序退出或崩溃后虚拟机继续运行，下次打开程序会接上。
 
+## 安卓镜像
+
+第一次启动时下载，约 1.7 GB。程序先取 `src/core/appinfo.h` 里 `kManifestUrl` 的清单，再按清单下载四个文件并校验，中断后接着下。
+发布新镜像：把四个文件按 `scripts/manifest.py` 说的带版本号命名，用它生成 `manifest.json`，先传镜像，最后换清单。
+
 ## 编译和测试
 
 需要 Qt 6.5 以上、GLib、EGL。任何装了 Docker 的 Linux 上都可以用容器：

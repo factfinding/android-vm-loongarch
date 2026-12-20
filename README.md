@@ -11,8 +11,8 @@
 AOSC OS、Debian 和 deepin 都用这一个。解压到任何地方，双击里面的 `android-vm`，或者在终端里运行：
 
 ```bash
-tar xf android-vm-0.1.0-loongarch64.tar.xz
-android-vm-0.1.0/android-vm
+tar xf android-vm-0.1.1-loongarch64.tar.xz
+android-vm-0.1.1/android-vm
 ```
 
 不用安装。第一次会请你授权使用虚拟化（`/dev/kvm`），输一次密码就行；再下载约 1.7 GB 的安卓镜像，中断后可以接着下。
@@ -39,8 +39,8 @@ sudo apt install libegl1 libopengl0 libgbm1 libdrm-amdgpu1 libwayland-cursor0 li
 
 ## 已知问题
 
-- 完整试用只在一台电脑上做过：3A6000、AMD RX 480、AOSC OS。在 Debian forky 和 deepin 25 的干净系统里启动过安卓，
-  但没有在真正的 deepin 桌面上试过。
+- 只在一台电脑上试过：3A6000、AMD RX 480。完整试用是在 AOSC OS 上做的；在 deepin 25 的桌面上能进安卓，能用应用宝下载；
+  在 Debian forky 的干净系统里启动过安卓。openKylin 和 Loongnix 还没有试过。
 - AMD 以外的显卡用转发方式，还没有在 Intel 或 NVIDIA 显卡上试过。欢迎在 Issues 里反馈。
 - 还没有按键映射、手柄、电脑输入法和共享文件夹。
 

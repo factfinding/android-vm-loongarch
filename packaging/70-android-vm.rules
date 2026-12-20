@@ -1,3 +1,0 @@
-# The user at the screen may run virtual machines. Some systems reserve /dev/kvm for the group kvm.
-# The number must be below 73, where systemd applies the tag (73-seat-late.rules).
-KERNEL=="kvm", SUBSYSTEM=="misc", TAG+="uaccess"

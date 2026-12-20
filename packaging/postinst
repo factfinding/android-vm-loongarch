@@ -1,9 +1,0 @@
-#!/bin/sh
-set -e
-# The new rule for /dev/kvm applies at once, without a restart.
-if [ "$1" = configure ] && [ -d /run/udev ] && command -v udevadm > /dev/null; then
-    udevadm control --reload || true
-    udevadm trigger --action=change --sysname-match=kvm || true
-fi
-if command -v update-desktop-database > /dev/null; then update-desktop-database -q /usr/share/applications || true; fi
-if command -v gtk-update-icon-cache > /dev/null; then gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true; fi

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the QEMU and the virglrenderer that the packages for LoongArch bring along, with our patches (patches/).
+# Build the QEMU and the virglrenderer that the program for LoongArch brings along, with our patches (patches/).
 # Runs on LoongArch in openEuler 24.03 (glibc 2.38), in the container of docker/Dockerfile or a root of the same system.
 # It also needs these packages:
 #   dnf install SDL2-devel wayland-devel libxkbcommon-devel alsa-lib-devel pulseaudio-libs-devel libcap-ng-devel \

@@ -5,22 +5,18 @@
 
 这是测试版，只在很少的电脑上试过，见[已知问题](#已知问题)。
 
-## 安装
+## 下载和运行
 
-在[发布页](https://github.com/factfinding/android-vm-loongarch/releases)下载对应的安装包：
-
-| 系统 | 安装包 |
-|---|---|
-| AOSC OS | `android-vm_版本_loongarch64.deb` |
-| Debian（forky）、deepin 25 | `android-vm_版本_loong64.deb` |
+在[发布页](https://github.com/factfinding/android-vm-loongarch/releases)下载 `android-vm-版本-loongarch64.tar.xz`，
+AOSC OS、Debian 和 deepin 都用这一个。解压到任何地方，双击里面的 `android-vm`，或者在终端里运行：
 
 ```bash
-sudo apt install ./android-vm_0.1.0_loongarch64.deb   # AOSC OS
-sudo apt install ./android-vm_0.1.0_loong64.deb       # Debian、deepin
+tar xf android-vm-0.1.0-loongarch64.tar.xz
+android-vm-0.1.0/android-vm
 ```
 
-然后从应用菜单打开“安卓虚拟机”。第一次会下载约 1.7 GB 的安卓镜像，中断后可以接着下。
-APK 可以拖进窗口安装，也可以在文件管理器里用右键菜单打开。
+不用安装。第一次会请你授权使用虚拟化（`/dev/kvm`），输一次密码就行；再下载约 1.7 GB 的安卓镜像，中断后可以接着下。
+APK 可以拖进窗口安装。
 
 需要：
 
@@ -28,11 +24,22 @@ APK 可以拖进窗口安装，也可以在文件管理器里用右键菜单打�
 - 新世界系统，glibc 2.38 以上；
 - 建议 16 GB 内存。虚拟机默认用一半，最多 8 GB，可以在设置里改。
 
-数据都在 `~/.local/share/android-vm`，卸载程序不会删除它们。
+安卓、应用和设置都在 `~/.local/share/android-vm`，不在解压出来的文件夹里。更新时解压新版本，再删掉旧文件夹；
+不再需要安卓时，把这个数据目录也删掉。
+
+### 打不开
+
+在终端里运行，看它说缺什么。程序自带 Qt 和 QEMU，显卡驱动和桌面的基础库用系统的，装了桌面的系统一般都有。
+Debian 和 deepin 上可以这样补齐：
+
+```bash
+sudo apt install libegl1 libopengl0 libgbm1 libdrm-amdgpu1 libwayland-cursor0 libwayland-egl1 libxkbcommon-x11-0 \
+    libx11-xcb1 libxcb-glx0 libxcb-randr0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libsm6 libice6 libpulse0 fonts-noto-cjk
+```
 
 ## 已知问题
 
-- 完整试用只在一台电脑上做过：3A6000、AMD RX 480、AOSC OS。在 Debian forky 和 deepin 25 的干净系统里装过并启动过安卓，
+- 完整试用只在一台电脑上做过：3A6000、AMD RX 480、AOSC OS。在 Debian forky 和 deepin 25 的干净系统里启动过安卓，
   但没有在真正的 deepin 桌面上试过。
 - AMD 以外的显卡用转发方式，还没有在 Intel 或 NVIDIA 显卡上试过。欢迎在 Issues 里反馈。
 - 还没有按键映射、手柄、电脑输入法和共享文件夹。
@@ -41,7 +48,7 @@ APK 可以拖进窗口安装，也可以在文件管理器里用右键菜单打�
 
 - 安卓镜像和它的源码改动：[waydroid-loongarch64-builds](https://github.com/factfinding/waydroid-loongarch64-builds/releases/tag/android-vm)
   里的 `source-*.tar.gz`，包括虚拟机内核的补丁和安卓里的服务。
-- 安装包自带的 QEMU 和 virglrenderer：[qemu](qemu) 里有我们的补丁和编译脚本。
+- 自带的 QEMU 和 virglrenderer：[qemu](qemu) 里有我们的补丁和编译脚本。
 
 下面是给开发者看的。
 
@@ -54,8 +61,8 @@ APK 可以拖进窗口安装，也可以在文件管理器里用右键菜单打�
 | `src/app` | 界面（Qt Quick） |
 | `docs` | [和安卓里的服务之间的协议](docs/agent-protocol.md)、[交给安卓的设置](docs/android-properties.md) |
 | `tests` | 测试，以及代替安卓的小系统 |
-| `packaging` | 安装包里的桌面文件、权限规则和脚本 |
-| `qemu` | 安装包自带的 QEMU 和 virglrenderer 的补丁、编译脚本 |
+| `packaging` | 压缩包里的说明和许可证清单 |
+| `qemu` | 自带的 QEMU 和 virglrenderer 的补丁、编译脚本 |
 
 QEMU 不是程序的子进程：程序退出或崩溃后虚拟机继续运行，下次打开程序会接上。
 
@@ -76,20 +83,16 @@ scripts/dev.sh test     # 编译并运行测试
 测试会用 QEMU 启动一个几 MB 的小系统，检查画面、触摸、按键、传文件、关机、重启和崩溃的处理。
 没有显卡的地方只能测软件绘制，3D 画面要在真机上看。
 
-## 制作安装包
+## 制作压缩包
 
 在龙架构上先用 `qemu/build.sh` 编译 QEMU（说明在脚本开头），再做出独立的程序目录，最后打包：
 
 ```bash
-scripts/bundle.py 编译目录 输出目录        # 在容器里；带上 Qt、QEMU 和各自的许可证
-scripts/package.py 输出目录 放安装包的目录  # 只需要 Python 和 xz
+scripts/bundle.py 编译目录 输出目录      # 在容器里；带上 Qt、QEMU 和各自的许可证
+scripts/package.py 输出目录 放压缩包的目录  # 只需要 Python 和 xz
 ```
 
-得到两个 `.deb`，内容相同，只是依赖的包名和处理器的叫法不同：`loongarch64` 给 AOSC OS，`loong64` 给 Debian 和 deepin。
-要求 glibc 2.38 以上。显卡驱动、C/C++ 运行库和桌面的库用系统自己的，其余的都在 `/usr/lib/android-vm` 里。
-
-安装后菜单里有“安卓虚拟机”，APK 文件的右键菜单里也有它。`packaging/70-android-vm.rules` 让正在使用电脑的用户可以用
-`/dev/kvm`，不用加用户组，也不用重启。卸载不会删除 `~/.local/share/android-vm` 里的安卓和数据。
+要求 glibc 2.38 以上。显卡驱动、C/C++ 运行库和桌面的库用系统自己的，其余的都在文件夹里。
 
 ## 显卡
 
@@ -115,5 +118,5 @@ Intel 也有直通，但只支持 `i915` 驱动，而龙架构的内核里只有
 
 ## 许可证
 
-本仓库的代码是 [GPL-3.0 或更新版本](LICENSE)。安装包里的 QEMU（GPL-2.0）、virglrenderer（MIT）、Qt（LGPL-3.0）和其他库
-沿用各自的许可证，清单和原文在 `/usr/lib/android-vm/share/licenses`。
+本仓库的代码是 [GPL-3.0 或更新版本](LICENSE)。压缩包里的 QEMU（GPL-2.0）、virglrenderer（MIT）、Qt（LGPL-3.0）和其他库
+沿用各自的许可证，清单和原文在 `share/licenses`。

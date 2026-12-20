@@ -1,0 +1,22 @@
+安卓虚拟机（android-vm）https://github.com/factfinding/android-vm-loongarch
+
+This directory holds separate works with their own licenses:
+
+The program (bin/avm)
+    Copyright 2026 the authors of android-vm. GPL-3.0-or-later, see LICENSE.
+
+QEMU (bin/qemu-*, share/qemu)
+    Copyright Fabrice Bellard and the QEMU team and contributors. GPL-2.0, see qemu/.
+
+virglrenderer (lib/libvirglrenderer.so*, libexec/virgl_render_server)
+    Copyright Red Hat Inc., Google LLC, Collabora Ltd and the virglrenderer contributors. MIT, see virglrenderer/.
+
+Qt (lib/libQt6*, plugins, qml)
+    Copyright The Qt Company Ltd and other contributors. LGPL-3.0-only, see qt6-*/.
+    Unchanged packages of openEuler 24.03. The libraries can be replaced by other builds of the same version.
+
+The other libraries in lib
+    Unchanged packages of openEuler 24.03. LIST.txt has their versions, licenses and the address of their sources.
+
+qemu/ and virglrenderer/ also have our changes. The releases of the repository above have the source archives of both,
+and the repository has the script that builds them.

@@ -170,7 +170,8 @@ private:
 
 VmView::VmView(QQuickItem* parent)
     : QQuickItem(parent), touch_([this](DisplayClient::Touch kind, int slot, QPointF p) {
-          if (display_) display_->touch(kind, slot, p.x(), p.y());
+          const QPointF at = toPanel(p, panelSize_, rotation_);
+          if (display_) display_->touch(kind, slot, at.x(), at.y());
       }) {
     setFlag(ItemHasContents);
     setFlag(ItemIsFocusScope, false);
@@ -203,7 +204,8 @@ void VmView::setDisplay(DisplayClient* display) {
 
 void VmView::onFrame() {
     const Frame f = display_ ? display_->frame() : Frame();
-    if (const QSize s = f.size(); s != screenSize_) {
+    panelSize_ = f.size();
+    if (const QSize s = rotation_ % 2 ? panelSize_.transposed() : panelSize_; s != screenSize_) {
         screenSize_ = s;
         touch_.setScreen(s);
         emit screenSizeChanged();
@@ -213,6 +215,28 @@ void VmView::onFrame() {
         emit hasPictureChanged();
     }
     update();
+}
+
+void VmView::setScreenRotation(int rotation) {
+    rotation &= 3;
+    if (rotation == rotation_) return;
+    touch_.cancel();
+    rotation_ = rotation;
+    emit screenRotationChanged();
+    onFrame();
+}
+
+QPointF VmView::toPanel(QPointF p, QSizeF panel, int rotation) {
+    switch (rotation) {
+        case 1:
+            return {panel.width() - p.y(), p.x()};
+        case 2:
+            return {panel.width() - p.x(), panel.height() - p.y()};
+        case 3:
+            return {p.y(), panel.height() - p.x()};
+        default:
+            return p;
+    }
 }
 
 void VmView::grabScreen(std::function<void(const QImage&)> done) {
@@ -269,19 +293,33 @@ QSGNode* VmView::updatePaintNode(QSGNode* node, UpdatePaintNodeData*) {
         delete node;
         return nullptr;
     }
-    auto* n = node ? static_cast<FrameNode*>(node) : new FrameNode;
+    auto* turn = static_cast<QSGTransformNode*>(node);
+    if (!turn) {
+        turn = new QSGTransformNode;
+        turn->appendChildNode(new FrameNode);
+    }
+    auto* n = static_cast<FrameNode*>(turn->firstChild());
     const QString error = n->show(window(), f);
     QMetaObject::invokeMethod(this, [this, error] { setRenderError(error); }, Qt::QueuedConnection);
     if (!n->texture()) {
-        delete n;
+        delete turn;
         return nullptr;
     }
     const qreal ratio = window()->effectiveDevicePixelRatio();
-    const bool exact = qAbs(r.width() * ratio - f.size().width()) < 1;
+    const bool exact = qAbs(r.width() * ratio - screenSize_.width()) < 1;
     n->setFiltering(exact ? QSGTexture::Nearest : QSGTexture::Linear);
-    n->setRect(r);
+    // The picture as it comes, around the same middle, and then turned
+    QRectF unturned = r;
+    if (rotation_ % 2) unturned.setSize(r.size().transposed());
+    unturned.moveCenter(r.center());
+    n->setRect(unturned);
+    QMatrix4x4 m;
+    m.translate(float(r.center().x()), float(r.center().y()));
+    m.rotate(-90.0f * float(rotation_), 0, 0, 1);
+    m.translate(float(-r.center().x()), float(-r.center().y()));
+    turn->setMatrix(m);
     rendered_ = f.serial;
-    return n;
+    return turn;
 }
 
 void VmView::itemChange(ItemChange change, const ItemChangeData& value) {

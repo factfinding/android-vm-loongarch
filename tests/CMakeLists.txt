@@ -14,3 +14,7 @@ set_tests_properties(vm_test PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP   : .*no t
 avm_test(ui_test)
 target_link_libraries(ui_test PRIVATE avmui avmuiplugin)
 set_tests_properties(ui_test PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP   : .*no test guest")
+
+# The program with a real Android, driven by hand, see the beginning of the file
+qt_add_executable(android_drive android_drive.cpp)
+target_link_libraries(android_drive PRIVATE Qt6::Test avmcore avmdisplay avmui avmuiplugin)

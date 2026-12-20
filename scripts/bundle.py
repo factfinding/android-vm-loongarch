@@ -40,7 +40,7 @@ HOST = [
     'libxcb-shm.so', 'libxshmfence.so', 'libwayland-', 'libxkbcommon', 'libSM.so', 'libICE.so', 'libffi.so',
     'libfontconfig.so', 'libfreetype.so', 'libexpat.so', 'libz.so', 'libuuid.so',
     'libglib-2.0.so', 'libgobject-2.0.so', 'libgio-2.0.so', 'libgmodule-2.0.so', 'libgthread-2.0.so',
-    'libdbus-1.so', 'libsystemd.so', 'libmount.so', 'libblkid.so', 'libselinux.so', 'libpcre2-8.so',
+    'libdbus-1.so', 'libsystemd.so', 'libmount.so', 'libblkid.so', 'libpcre2-8.so',
     'libpulse', 'libasound.so',
 ]
 QEMU_FILES = {
@@ -82,6 +82,9 @@ def main(build, out, *tests):
         copy(f'{qemu}/bin/{name}', f'{out}/bin/{name}')
     for name in QEMU_FILES[arch]:
         copy(f'{qemu}/share/qemu/{name}', f'{out}/share/qemu/{name}')
+    # Vulkan over Venus runs in a process of its own. The QEMU for the tests has none.
+    if os.path.exists(f'{qemu}/libexec/virgl_render_server'):
+        copy(f'{qemu}/libexec/virgl_render_server', f'{out}/libexec/virgl_render_server')
     for p in PLUGINS:
         copy(f'{QT}/plugins/{p}', f'{out}/plugins/{p}')
     for q in QML:

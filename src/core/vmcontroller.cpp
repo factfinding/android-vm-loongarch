@@ -8,9 +8,11 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <utility>
 
 namespace avm {
@@ -45,7 +47,11 @@ VmController::VmController(const Paths& paths, QObject* parent) : QObject(parent
     });
     connect(&qmp_, &QmpClient::event, this, [this](const QString& name, const QJsonObject& data) {
         if (name == QStringLiteral("SHUTDOWN")) shutdownReason_ = data["reason"].toString();
-        if (name == QStringLiteral("RESET")) shutdownReason_.clear();
+        if (name == QStringLiteral("RESET")) {
+            shutdownReason_.clear();
+            // Android starts again, but the port to its service stays connected.
+            agent_.restarted();
+        }
     });
 }
 
@@ -120,6 +126,13 @@ void VmController::launch() {
     p.setProgram(paths_.qemu());
     p.setArguments(qemuArguments(config_));
     p.setWorkingDirectory(paths_.vm());
+    // virglrenderer looks for it where it was built.
+    const QString renderServer = QFileInfo(paths_.qemu()).path() + QStringLiteral("/../libexec/virgl_render_server");
+    if (QFileInfo(renderServer).isExecutable()) {
+        QProcessEnvironment e = QProcessEnvironment::systemEnvironment();
+        e.insert(QStringLiteral("RENDER_SERVER_EXEC_PATH"), QDir::cleanPath(renderServer));
+        p.setProcessEnvironment(e);
+    }
     p.setProcessChannelMode(QProcess::MergedChannels);
     p.setStandardInputFile(QProcess::nullDevice());
     p.setStandardOutputFile(paths_.qemuLog());
@@ -256,13 +269,13 @@ void VmController::openDisplay(std::function<void(int, const QString&)> done) {
                  });
 }
 
-QString VmController::defaultAudioDriver() {
+QString VmController::pulseSocket() {
     QString server = qEnvironmentVariable("PULSE_SERVER");
     if (server.startsWith(QStringLiteral("unix:"))) server.remove(0, 5);
     if (server.isEmpty())
         server = qEnvironmentVariable("XDG_RUNTIME_DIR", QStringLiteral("/run/user/%1").arg(getuid())) +
                  QStringLiteral("/pulse/native");
-    return QFileInfo::exists(server) ? QStringLiteral("pa") : QStringLiteral("alsa");
+    return QFileInfo::exists(server) ? server : QString();
 }
 
 }  // namespace avm

@@ -3,8 +3,10 @@
 
 #include <QFile>
 #include <QJsonDocument>
+#include <QLocale>
 #include <QSaveFile>
 #include <QStringList>
+#include <QTimeZone>
 #include <algorithm>
 
 namespace avm {
@@ -21,7 +23,7 @@ void VmSettings::clamp() {
     static const QStringList kGpus{QStringLiteral("auto"), QStringLiteral("native"), QStringLiteral("venus"),
                                    QStringLiteral("virgl"), QStringLiteral("2d")};
     if (!kGpus.contains(gpu)) gpu = QStringLiteral("auto");
-    // Android's properties hold 91 bytes, and a line break would start another property.
+    // Android's properties hold 91 bytes. They go over the kernel's command line.
     for (QString* t : {&manufacturer, &brand, &model, &gpuIdentity}) {
         t->removeIf([](QChar c) { return c.unicode() < 0x20 || c.unicode() == 0x7f; });
         *t = t->trimmed();
@@ -84,20 +86,26 @@ VmSettings VmSettings::fromJson(const QJsonObject& o, const VmSettings& d) {
     return s;
 }
 
-QByteArray androidProperties(const VmSettings& s) {
-    QByteArray r;
-    const auto add = [&r](const char* name, const QString& value) {
-        if (!value.isEmpty()) r += QByteArray(name) + '=' + value.toUtf8() + '\n';
+QList<std::pair<QString, QString>> androidProperties(const VmSettings& s) {
+    QList<std::pair<QString, QString>> r;
+    const auto add = [&r](const char* name, const QString& value, bool always = false) {
+        if (always || !value.isEmpty()) r.append({QString::fromLatin1(name), value});
     };
     const auto onOff = [](bool on) { return on ? QStringLiteral("1") : QStringLiteral("0"); };
     add("ro.product.manufacturer", s.manufacturer);
     add("ro.product.brand", s.brand);
     add("ro.product.model", s.model);
-    add("persist.waydroid.gpu_identity", s.gpuIdentity);
+    // Android stores it, so that leaving it out would keep an older one.
+    add("persist.waydroid.gpu_identity", s.gpuIdentity, true);
     add("berberis.fz_ignore", onOff(s.ignoreFz));
     add("berberis.fast_nan", onOff(s.fastNan));
     add("berberis.fast_estimate", onOff(s.fastEstimate));
     add("ro.avm.adb", onOff(s.adb));
+    // The computer's time zone, and its language until the user chooses another one in Android
+    const QByteArray zone = QTimeZone::systemTimeZoneId();
+    if (zone.contains('/')) add("persist.sys.timezone", QString::fromLatin1(zone));
+    const QString language = QLocale::system().name();
+    if (language.contains(u'_')) add("ro.product.locale", QString(language).replace(u'_', u'-'));
     return r;
 }
 

@@ -172,11 +172,13 @@ private slots:
     void shutDownAndReboot() {
         BOOT();
         QSignalSpy failed(vm_.get(), &VmController::failed);
-        QSignalSpy online(&vm_->agent(), &AgentClient::onlineChanged);
+        bool wasOffline = false;
+        connect(&vm_->agent(), &AgentClient::onlineChanged, this, [&] { wasOffline |= !vm_->agent().isOnline(); });
         vm_->reboot();
         QVERIFY(QTest::qWaitFor([&] { return serial().count("ready\n") == 2; }, 60000));
         QCOMPARE(vm_->state(), State::Running);
-        QTRY_VERIFY(online.count() > 0 && vm_->agent().isOnline());
+        QTRY_VERIFY(wasOffline && vm_->agent().isOnline());
+        vm_->agent().disconnect(this);
         vm_->stop();
         QCOMPARE(vm_->state(), State::Stopping);
         QTRY_COMPARE_WITH_TIMEOUT(vm_->state(), State::Stopped, 10000);
@@ -252,6 +254,17 @@ private slots:
         v.tapKey(keys::kBack);
         QVERIFY(waitSerial("key 158 0"));
         QCOMPARE(serial().count("down"), before);
+
+        // Android draws turned: the picture is upright again, 338 x 600 in the middle, with red at the lower left.
+        v.setScreenRotation(1);
+        QCOMPARE(v.screenSize(), QSize(720, 1280));
+        QTRY_VERIFY((shot = w.grabWindow(), color(245, 580) == QColor(255, 0, 0)));
+        QCOMPARE(color(245, 20), QColor(0, 255, 0));
+        QCOMPARE(color(555, 580), QColor(0, 0, 255));
+        QCOMPARE(color(555, 20), QColor(255, 255, 255));
+        QCOMPARE(color(220, 300), QColor(0, 0, 0));
+        QTest::mouseClick(&w, Qt::LeftButton, {}, {245, 580});
+        QTRY_VERIFY(serial().contains(QRegularExpression("touch 0 down 4[0-9] [23][0-9]\n")));
     }
 };
 

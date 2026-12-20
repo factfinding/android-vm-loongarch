@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QList>
 #include <QStringList>
+#include <utility>
 
 #include "vmsettings.h"
 
@@ -15,11 +17,11 @@ struct QemuConfig {
     // The files of the Android image. A file that is not given is left out (the test guest has no disks).
     QString kernel, ramdisk, system, vendor;
     QString metadata, data;  // qcow2, made by the program
-    QString properties;      // settings for Android, read by its init through fw_cfg
+    QList<std::pair<QString, QString>> properties;  // settings for Android, see docs/android-properties.md
 
     QString renderNode;  // /dev/dri/renderD128; empty: no 3D
     QString gpuDriver;   // the host's kernel driver of that node
-    QString audioDriver = QStringLiteral("pa");
+    QString pulseSocket;  // of PulseAudio or PipeWire; empty: ALSA
 
     QString qmpSocket, agentSocket, serialLog, pidFile;
     QString extraKernelArguments;

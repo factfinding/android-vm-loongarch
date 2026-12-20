@@ -53,6 +53,11 @@ QStringList qemuArguments(const QemuConfig& c) {
                           .arg(gpu == QStringLiteral("native") ? QStringLiteral("radeon") : QStringLiteral("virtio"))
                           .arg(s.dpi);
     if (!c.serialLog.isEmpty()) cmdline.prepend(QStringLiteral("console=ttyS0,115200 "));
+    for (const auto& [name, value] : c.properties) {
+        // Android's reader knows quotes, but no way to write one inside of them.
+        QString v = value;
+        cmdline += QStringLiteral(" avm.%1=\"%2\"").arg(name, v.remove(u'"'));
+    }
     if (!c.extraKernelArguments.isEmpty()) cmdline += u' ' + c.extraKernelArguments;
     add("-append", cmdline);
 
@@ -96,8 +101,11 @@ QStringList qemuArguments(const QemuConfig& c) {
     add("-device", QStringLiteral("virtio-multitouch-pci,addr=0xd"));
     if (s.sound) {
         // The guest's driver stops for ever when QEMU takes its whole buffer at once, so QEMU's must be small.
-        add("-audiodev", QStringLiteral("%1,id=snd,in.fixed-settings=off,out.fixed-settings=off,"
-                                        "out.buffer-length=20000").arg(c.audioDriver));
+        // Without its address QEMU wants to see the pid file of PulseAudio, which is not there before the first sound.
+        const QString driver = c.pulseSocket.isEmpty() ? QStringLiteral("alsa")
+                                                       : QStringLiteral("pa,server=unix:") + esc(c.pulseSocket);
+        add("-audiodev", driver + QStringLiteral(",id=snd,in.fixed-settings=off,out.fixed-settings=off,"
+                                                 "out.buffer-length=20000"));
         add("-device", QStringLiteral("virtio-sound-pci,audiodev=snd,streams=%1,addr=0xe").arg(s.microphone ? 2 : 1));
     }
     if (!c.agentSocket.isEmpty()) {
@@ -105,8 +113,6 @@ QStringList qemuArguments(const QemuConfig& c) {
         add("-device", QStringLiteral("virtio-serial-pci,id=ports,addr=0xb"));
         add("-device", QStringLiteral("virtserialport,bus=ports.0,chardev=agent,name=avm.agent"));
     }
-    if (!c.properties.isEmpty())
-        add("-fw_cfg", QStringLiteral("name=opt/avm/properties,file=%1").arg(esc(c.properties)));
 
     if (c.serialLog.isEmpty()) {
         add("-serial", QStringLiteral("none"));
@@ -115,7 +121,7 @@ QStringList qemuArguments(const QemuConfig& c) {
         add("-serial", QStringLiteral("chardev:serial"));
     }
     add("-chardev", QStringLiteral("socket,id=qmp,path=%1,server=on,wait=off").arg(esc(c.qmpSocket)));
-    add("-mon", QStringLiteral("chardev=qmp,mode=control"));
+    add("-object", QStringLiteral("monitor-qmp,id=monitor,chardev=qmp"));
     if (!c.pidFile.isEmpty()) add("-pidfile", c.pidFile);
     return a;
 }

@@ -45,9 +45,9 @@ struct VmSettings {
     bool operator==(const VmSettings&) const = default;
 };
 
-// The settings that Android itself needs, as "name=value" lines. Its init reads them at every start, see
+// The settings that Android itself needs, as names and values. Its init reads them at every start, see
 // docs/android-properties.md.
-QByteArray androidProperties(const VmSettings& s);
+QList<std::pair<QString, QString>> androidProperties(const VmSettings& s);
 
 // Reads the file. Missing or damaged: the defaults; error then says what is wrong, and is empty otherwise.
 VmSettings loadSettings(const QString& file, const VmSettings& defaults, QString* error = nullptr);

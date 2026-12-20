@@ -54,9 +54,13 @@ private slots:
     void settingsForAndroid() {
         VmSettings s = VmSettings::fromJson({{"model", " A\nro.secure=0\x01 "}, {"fastNan", false}, {"adb", true}}, {});
         QCOMPARE(s.model, "Aro.secure=0");
-        QCOMPARE(androidProperties(s),
-                 "ro.product.model=Aro.secure=0\nberberis.fz_ignore=1\nberberis.fast_nan=0\n"
-                 "berberis.fast_estimate=1\nro.avm.adb=1\n");
+        auto p = androidProperties(s);
+        // These two come from the computer.
+        p.removeIf([](const auto& x) { return x.first == "persist.sys.timezone" || x.first == "ro.product.locale"; });
+        const decltype(p) expected{{"ro.product.model", "Aro.secure=0"},     {"persist.waydroid.gpu_identity", ""},
+                                   {"berberis.fz_ignore", "1"},              {"berberis.fast_nan", "0"},
+                                   {"berberis.fast_estimate", "1"},          {"ro.avm.adb", "1"}};
+        QCOMPARE(p, expected);
         s.brand = QString(50, QChar(0x4e2d));  // 150 bytes
         s.clamp();
         QCOMPARE(s.brand.size(), 30);

@@ -22,7 +22,7 @@
 #include <unistd.h>
 
 static void say(const char* f, ...) {
-    char b[512];
+    char b[5000];
     va_list a;
     va_start(a, f);
     const int n = vsnprintf(b, sizeof(b), f, a);
@@ -187,6 +187,9 @@ int main(void) {
     mount("sysfs", "/sys", "sysfs", 0, NULL);
     mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
     loadModules();
+    char cmdline[4096] = "";
+    const int c = open("/proc/cmdline", O_RDONLY);
+    if (c >= 0 && read(c, cmdline, sizeof(cmdline) - 1) > 0) say("cmdline %s", cmdline);
     if (!openScreen()) say("no screen\n");
 
     struct pollfd p[16];

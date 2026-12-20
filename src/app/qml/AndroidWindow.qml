@@ -51,6 +51,7 @@ AppWindow {
         anchors.rightMargin: w.full ? 0 : w.barWidth
         focus: true
         display: Backend.display
+        screenRotation: Backend.screenRotation
         onBackRequested: tapKey(158)
         // The window turns with Android's screen.
         onScreenSizeChanged: {

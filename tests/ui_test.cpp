@@ -156,9 +156,7 @@ private slots:
         shot(android_, "4-starting");
         const bool on = QTest::qWaitFor([&] { return backend_->phase() == Backend::On; }, 60000);
         QVERIFY2(on, qPrintable(messages.value(0).value(0).toString() + serial().right(500)));
-        QFile p(paths().properties());
-        QVERIFY(p.open(QIODevice::ReadOnly));
-        QVERIFY(p.readAll().contains("ro.product.model=Testro.bad=1\n"));
+        QVERIFY(serial().contains("avm.ro.product.model=\"Testro.bad=1\""));
         QTRY_COMPARE(backend_->apps()->count(), 2);
         QTRY_VERIFY(!backend_->apps()->index(1).data(AppsModel::IconRole).toString().isEmpty());
         QCOMPARE(find(home_, "status")->property("text").toString(), "安卓正在运行");

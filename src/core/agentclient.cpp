@@ -50,7 +50,15 @@ void AgentClient::close() {
     setOnline(false);
 }
 
+void AgentClient::restarted() {
+    reader_.clear();
+    setOnline(false);
+}
+
 void AgentClient::setOnline(bool online, const QJsonObject& info) {
+    // The service sends its "hello" when it starts, and answers ours, which may have waited for it.
+    const QJsonValue session = info["session"];
+    if (online && online_ && !session.isUndefined() && session == info_["session"]) return;
     // Also when it was online: a new "hello" means that the service has started again and forgot everything.
     const QString lost = QStringLiteral("Android 里的服务断开了");
     const auto uploads = std::exchange(uploads_, {});

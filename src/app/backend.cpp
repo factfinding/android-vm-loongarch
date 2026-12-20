@@ -66,6 +66,16 @@ Backend::Backend(const Paths& paths, QObject* parent)
             emit message(QStringLiteral("画面断开了：") + e, true);
     });
 
+    // Google's Play Protect asks about applications that it does not know.
+    installTimer_.setSingleShot(true);
+    installTimer_.setInterval(6000);
+    connect(&installTimer_, &QTimer::timeout, this, [this] {
+        if (!transferring_ || transfers_.isEmpty() || !transfers_.first().app) return;
+        installSlow_ = true;
+        emit transferChanged();
+        emit showAndroid();
+    });
+
     connect(&images_, &ImageStore::manifestReady, this, [this](const ImageManifest& m) {
         setInstall(true, 0, QStringLiteral("正在下载安卓 %1（%2）").arg(m.version, gigabytes(m.totalSize())));
         images_.install(m);
@@ -212,21 +222,13 @@ void Backend::start() {
     c.vendor = image + QStringLiteral("/vendor.img");
     c.metadata = vm_.paths().vm() + QStringLiteral("/metadata.qcow2");
     c.data = vm_.paths().vm() + QStringLiteral("/data.qcow2");
-    c.audioDriver = VmController::defaultAudioDriver();
+    c.pulseSocket = VmController::pulseSocket();
     if (!facts_.gpus.isEmpty()) {
         c.renderNode = facts_.gpus.first().node;
         c.gpuDriver = facts_.gpus.first().driver;
     }
     vm_.paths().create();
-    QSaveFile f(vm_.paths().properties());
-    if (f.open(QIODevice::WriteOnly)) {
-        f.write(androidProperties(settings_));
-        if (f.commit()) c.properties = f.fileName();
-    }
-    if (c.properties.isEmpty()) {
-        emit message(QStringLiteral("不能写入 %1：%2").arg(f.fileName(), f.errorString()), true);
-        return;
-    }
+    c.properties = androidProperties(settings_);
     running_ = settings_;
     vm_.start(c);
 }
@@ -257,6 +259,7 @@ void Backend::onState() {
         emit foregroundChanged();
         transfers_.clear();
         transferring_ = false;
+        installTimer_.stop();
         emit transferChanged();
         // Later: the one who is told about the end now must not find it started again.
         if (std::exchange(startAgain_, false)) QTimer::singleShot(0, this, &Backend::start);
@@ -290,7 +293,10 @@ void Backend::onOnline() {
     if (!vm_.agent().isOnline()) scanoutsBefore_ = display_.frame().scanouts;
     updateScreenReady();
     emit phaseChanged();
-    if (!vm_.agent().isOnline()) return;
+    if (!vm_.agent().isOnline()) {
+        setScreenRotation(0);
+        return;
+    }
     clipboardText_.clear();
     shareClipboard();
     launchPending();
@@ -306,7 +312,15 @@ void Backend::onEvent(const QString& name, const QJsonObject& params) {
     } else if (name == QStringLiteral("foreground")) {
         foreground_ = params["label"].toString().simplified();
         emit foregroundChanged();
+    } else if (name == QStringLiteral("rotation")) {
+        setScreenRotation(params["rotation"].toInt());
     }
+}
+
+void Backend::setScreenRotation(int rotation) {
+    if (rotation == screenRotation_) return;
+    screenRotation_ = rotation;
+    emit screenRotationChanged();
 }
 
 // Settings
@@ -392,7 +406,8 @@ QString Backend::transferText() const {
     const Transfer& t = transfers_.first();
     if (!transferring_)
         return QStringLiteral("安卓启动后%1 %2").arg(t.app ? QStringLiteral("安装") : QStringLiteral("发送"), t.name);
-    if (transferProgress_ >= 1 && t.app) return QStringLiteral("正在安装 ") + t.name;
+    if (transferProgress_ >= 1 && t.app)
+        return (installSlow_ ? QStringLiteral("请看安卓里有没有要确认的提示，正在安装 ") : QStringLiteral("正在安装 ")) + t.name;
     return QStringLiteral("正在发送 ") + t.name;
 }
 
@@ -400,16 +415,19 @@ void Backend::nextTransfer() {
     if (transferring_ || transfers_.isEmpty() || !vm_.agent().isOnline()) return;
     const Transfer t = transfers_.first();
     transferring_ = true;
+    installSlow_ = false;
     transferProgress_ = 0;
     emit transferChanged();
     vm_.agent().sendFile(
         t.file, t.app ? QStringLiteral("apps.install") : QStringLiteral("file.save"), {},
         [this](qint64 sent, qint64 total) {
             transferProgress_ = total > 0 ? double(sent) / double(total) : 1;
+            if (transferProgress_ >= 1) installTimer_.start();
             emit transferChanged();
         },
         [this, t](const QJsonValue&, const QString& e) {
             transferring_ = false;
+            installTimer_.stop();
             if (!transfers_.isEmpty()) transfers_.removeFirst();
             emit transferChanged();
             if (!e.isEmpty())
@@ -420,7 +438,9 @@ void Backend::nextTransfer() {
                 emit message(t.name + QStringLiteral(" 已放进安卓的“下载”"), false);
             if (t.app && e.isEmpty()) apps_.refresh();
             nextTransfer();
-        });
+        },
+        // The user may have to answer a question in Android.
+        t.app ? 60 * 60 * 1000 : 5 * 60 * 1000);
 }
 
 // The toolbar

@@ -29,6 +29,8 @@ public:
 
     void connectTo(const QString& socket);
     void close();
+    // Android starts again, the service will say hello when it is there.
+    void restarted();
     // The service in Android answers.
     bool isOnline() const { return online_; }
     const QJsonObject& info() const { return info_; }

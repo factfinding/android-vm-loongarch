@@ -50,7 +50,8 @@ public:
     // A connection for the picture and the input. fd belongs to the receiver; -1 with an error.
     void openDisplay(std::function<void(int fd, const QString& error)> done);
 
-    static QString defaultAudioDriver();
+    // The socket of PulseAudio, or of PipeWire in its place. Empty when neither is there.
+    static QString pulseSocket();
 
 signals:
     void stateChanged();

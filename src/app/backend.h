@@ -41,6 +41,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool active READ isActive NOTIFY phaseChanged)
     Q_PROPERTY(bool screenReady READ isScreenReady NOTIFY screenReadyChanged)
     Q_PROPERTY(QString foreground READ foreground NOTIFY foregroundChanged)
+    Q_PROPERTY(int screenRotation READ screenRotation NOTIFY screenRotationChanged)
     Q_PROPERTY(avm::DisplayClient* display READ display CONSTANT)
     Q_PROPERTY(avm::AppsModel* apps READ apps CONSTANT)
     Q_PROPERTY(QVariantList checks READ checks NOTIFY checksChanged)
@@ -80,6 +81,7 @@ public:
     // Android itself has drawn something since it was started.
     bool isScreenReady() const { return screenReady_; }
     QString foreground() const { return foreground_; }
+    int screenRotation() const { return screenRotation_; }
     DisplayClient* display() { return &display_; }
     AppsModel* apps() { return &apps_; }
     QVariantList checks() const;
@@ -134,6 +136,7 @@ signals:
     void phaseChanged();
     void screenReadyChanged();
     void foregroundChanged();
+    void screenRotationChanged();
     void checksChanged();
     void imageChanged();
     void installChanged();
@@ -156,6 +159,7 @@ private:
 
     void onState();
     void onOnline();
+    void setScreenRotation(int rotation);
     void onEvent(const QString& name, const QJsonObject& params);
     void openDisplay();
     void updateScreenReady();
@@ -177,10 +181,13 @@ private:
     quint64 scanoutsBefore_ = 0;  // from before Android's last start
     bool screenReady_ = false;
     QString foreground_;
+    int screenRotation_ = 0;
     QString pendingApp_;
     QString clipboardText_;  // what both sides have
     QList<Transfer> transfers_;
     bool transferring_ = false;
+    QTimer installTimer_;
+    bool installSlow_ = false;
     double transferProgress_ = 0;
     bool installing_ = false;
     double installProgress_ = 0;

@@ -10,7 +10,7 @@ init 只接受这张表里的名字，其他的忽略并写日志：
 | 名字 | 内容 |
 |---|---|
 | `ro.product.manufacturer`、`ro.product.brand`、`ro.product.model` | 应用看到的机型；没有就用镜像自己的。各分区的同名属性（`ro.product.vendor.model` 等）一起改 |
-| `persist.waydroid.gpu_identity` | 应用看到的显卡，例如 `mali-g710`；空的就是真实的 |
+| `persist.avm.gpu_identity` | 应用看到的显卡，例如 `mali-g710`；空的就是真实的 |
 | `berberis.fz_ignore`、`berberis.fast_nan`、`berberis.fast_estimate` | 翻译的三个浮点设置，`0` 或 `1` |
 | `persist.sys.timezone` | 电脑的时区 |
 | `ro.product.locale` | 电脑的语言；用户在安卓里选了语言以后就不再起作用 |

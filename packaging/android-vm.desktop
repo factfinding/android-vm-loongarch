@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Android VM
+Name[zh_CN]=安卓虚拟机
+Name[zh_TW]=安卓虛擬機
+Comment=Run Android applications in a virtual machine
+Comment[zh_CN]=在虚拟机里运行安卓应用和游戏
+Comment[zh_TW]=在虛擬機裡執行安卓應用程式和遊戲
+Exec=android-vm %F
+Icon=android-vm
+Terminal=false
+Categories=System;Emulator;
+Keywords=android;apk;phone;emulator;安卓;手机;模拟器;
+MimeType=application/vnd.android.package-archive;
+StartupNotify=true
+StartupWMClass=android-vm

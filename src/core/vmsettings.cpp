@@ -96,7 +96,7 @@ QList<std::pair<QString, QString>> androidProperties(const VmSettings& s) {
     add("ro.product.brand", s.brand);
     add("ro.product.model", s.model);
     // Android stores it, so that leaving it out would keep an older one.
-    add("persist.waydroid.gpu_identity", s.gpuIdentity, true);
+    add("persist.avm.gpu_identity", s.gpuIdentity, true);
     add("berberis.fz_ignore", onOff(s.ignoreFz));
     add("berberis.fast_nan", onOff(s.fastNan));
     add("berberis.fast_estimate", onOff(s.fastEstimate));

@@ -1,0 +1,21 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Comment: The program, its own QEMU and the libraries that both need are in /usr/lib/android-vm.
+ They are separate works with their own licenses. /usr/lib/android-vm/share/licenses has the list
+ with the versions (LIST.txt), the license texts and our changes to QEMU and virglrenderer.
+
+Files: *
+Copyright: 2026 the authors of android-vm-app
+License: GPL-3.0-or-later
+
+Files: usr/lib/android-vm/bin/qemu-* usr/lib/android-vm/share/qemu/*
+Copyright: Fabrice Bellard and the QEMU team and contributors
+License: GPL-2.0
+
+Files: usr/lib/android-vm/lib/libvirglrenderer.so* usr/lib/android-vm/libexec/virgl_render_server
+Copyright: Red Hat Inc., Google LLC, Collabora Ltd and the virglrenderer contributors
+License: MIT
+
+Files: usr/lib/android-vm/lib/libQt6* usr/lib/android-vm/plugins/* usr/lib/android-vm/qml/*
+Copyright: The Qt Company Ltd and other contributors
+License: LGPL-3.0-only
+Comment: Unchanged packages of openEuler 24.03. The libraries can be replaced by other builds of the same version.

@@ -71,6 +71,26 @@ def copy(source, target):
         shutil.copy2(source, target)
 
 
+def licenses(out, files, qemu):
+    """The licenses of what others wrote: a list, and the texts that their packages have."""
+    target = out + '/share/licenses'
+    if os.path.isdir(qemu + '/share/licenses'):
+        copy(qemu + '/share/licenses', target)  # QEMU and virglrenderer, put there when they were built
+    os.makedirs(target, exist_ok=True)
+    lines = set()
+    for path in files:
+        q = subprocess.run(['rpm', '-qf', '--qf', '%{NAME}\t%{VERSION}\t%{LICENSE}\n', path], capture_output=True, text=True)
+        if q.returncode == 0:
+            lines.add(q.stdout)
+    for line in lines:
+        name = line.split('\t')[0]
+        for text in run('rpm', '-qL', name).splitlines():
+            if os.path.isfile(text):
+                copy(text, f'{target}/{name}/{os.path.basename(text)}')
+    with open(target + '/LIST.txt', 'w') as f:
+        f.write('Packages of openEuler whose libraries are here\n\n' + ''.join(sorted(lines)))
+
+
 def main(build, out, *tests):
     arch = os.uname().machine
     if os.path.exists(out):
@@ -114,6 +134,8 @@ def main(build, out, *tests):
     for name, path in sorted(libraries.items()):
         copy(os.path.realpath(path), f'{out}/lib/{name}')
         elves.append(f'{out}/lib/{name}')
+    licenses(out, {os.path.realpath(p) for p in libraries.values()} | {f'{QT}/plugins/{p}' for p in PLUGINS}
+             | {f'{QT}/qml/{q}' for q in QML}, qemu)
 
     newest = {}
     for e in elves:

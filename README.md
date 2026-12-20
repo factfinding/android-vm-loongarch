@@ -14,6 +14,7 @@
 | `src/app` | 界面（Qt Quick） |
 | `docs` | [和安卓里的服务之间的协议](docs/agent-protocol.md)、[交给安卓的设置](docs/android-properties.md) |
 | `tests` | 测试，以及代替安卓的小系统 |
+| `packaging` | 安装包里的桌面文件、权限规则和脚本 |
 
 QEMU 不是程序的子进程：程序退出或崩溃后虚拟机继续运行，下次打开程序会接上。
 
@@ -28,6 +29,21 @@ scripts/dev.sh test     # 编译并运行测试
 
 测试会用 QEMU 启动一个几 MB 的小系统，检查画面、触摸、按键、传文件、关机、重启和崩溃的处理。
 没有显卡的地方只能测软件绘制，3D 画面要在真机上看。
+
+## 安装包
+
+在龙架构上先做出独立的程序目录，再打包：
+
+```bash
+scripts/bundle.py 编译目录 输出目录        # 在容器里；带上 Qt、QEMU 和各自的许可证
+scripts/package.py 输出目录 放安装包的目录  # 只需要 Python 和 xz
+```
+
+得到两个 `.deb`，内容相同，只是依赖的包名和处理器的叫法不同：`loongarch64` 给 AOSC OS，`loong64` 给 Debian 和 deepin。
+要求 glibc 2.38 以上。显卡驱动、C/C++ 运行库和桌面的库用系统自己的，其余的都在 `/usr/lib/android-vm` 里。
+
+安装后菜单里有“安卓虚拟机”，APK 文件的右键菜单里也有它。`packaging/70-android-vm.rules` 让正在使用电脑的用户可以用
+`/dev/kvm`，不用加用户组，也不用重启。卸载不会删除 `~/.local/share/android-vm` 里的安卓和数据。
 
 ## 环境变量
 

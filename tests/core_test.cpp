@@ -57,7 +57,7 @@ private slots:
         auto p = androidProperties(s);
         // These two come from the computer.
         p.removeIf([](const auto& x) { return x.first == "persist.sys.timezone" || x.first == "ro.product.locale"; });
-        const decltype(p) expected{{"ro.product.model", "Aro.secure=0"},     {"persist.waydroid.gpu_identity", ""},
+        const decltype(p) expected{{"ro.product.model", "Aro.secure=0"},     {"persist.avm.gpu_identity", ""},
                                    {"berberis.fz_ignore", "1"},              {"berberis.fast_nan", "0"},
                                    {"berberis.fast_estimate", "1"},          {"ro.avm.adb", "1"}};
         QCOMPARE(p, expected);

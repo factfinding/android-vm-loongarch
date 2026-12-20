@@ -40,7 +40,7 @@ sudo apt install libegl1 libopengl0 libgbm1 libdrm-amdgpu1 libwayland-cursor0 li
 ## 已知问题
 
 - 只在一台电脑上试过：3A6000、AMD RX 480。完整试用是在 AOSC OS 上做的；在 deepin 25 的桌面上能进安卓，能用应用宝下载；
-  在 Debian forky 的干净系统里启动过安卓。openKylin 和 Loongnix 还没有试过。
+  在 Debian forky 的干净系统里启动过安卓。在 openKylin 3.0 上只确认了安卓的内核能启动，Loongnix 还没有试过。
 - AMD 以外的显卡用转发方式，还没有在 Intel 或 NVIDIA 显卡上试过。欢迎在 Issues 里反馈。
 - 还没有按键映射、手柄、电脑输入法和共享文件夹。
 

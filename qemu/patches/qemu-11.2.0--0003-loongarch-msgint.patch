@@ -1,0 +1,21 @@
+target/loongarch/kvm: use message interrupts only when KVM has their controller
+
+KVM in Linux 7.0 reports the MSGINT feature, but the DMSINTC device came later. QEMU turned the feature on, failed to
+create the device and aborted with "create KVM_DEV_TYPE_LOONGARCH_AVEC failed: No such device" (seen on a 3A6000 with
+openKylin 3.0). Ask for both.
+
+--- a/target/loongarch/kvm/kvm.c
++++ b/target/loongarch/kvm/kvm.c
+@@ -1030,7 +1030,11 @@
+         attr.group = KVM_LOONGARCH_VM_FEAT_CTRL;
+         attr.attr = KVM_LOONGARCH_VM_FEAT_MSGINT;
+         ret = kvm_vm_ioctl(kvm_state, KVM_HAS_DEVICE_ATTR, &attr);
+-        return (ret == 0);
++        if (ret) {
++            return false;
++        }
++        /* The machine creates this device for the feature, see loongarch_dintc_kvm.c */
++        return kvm_create_device(kvm_state, KVM_DEV_TYPE_LOONGARCH_DMSINTC, true) == 0;
+ 
+     case LOONGARCH_FEATURE_PV_PREEMPT:
+         attr.group = KVM_LOONGARCH_VM_FEAT_CTRL;

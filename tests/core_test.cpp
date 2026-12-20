@@ -113,9 +113,16 @@ private slots:
 
     void qemuOtherGpus() {
         QemuConfig c = config();
-        c.gpuDriver = "i915";
-        QCOMPARE(effectiveGpu(c), "virgl");
+        c.gpuDriver = "xe";
+        QCOMPARE(effectiveGpu(c), "venus");
         QVERIFY(values(qemuArguments(c), "-append").first().contains("androidboot.vulkan=virtio"));
+        QVERIFY(values(qemuArguments(c), "-device").contains(
+            "virtio-gpu-gl-pci,blob=on,venus=on,hostmem=4G,xres=1920,yres=1080,addr=0x9"));
+        for (const char* driver : {"xe", "amdgpu"}) {  // an old kernel
+            c.gpuDriver = driver;
+            c.gpuMemoryInGuest = false;
+            QCOMPARE(effectiveGpu(c), "virgl");
+        }
         c.renderNode.clear();
         QCOMPARE(effectiveGpu(c), "2d");
         QCOMPARE(values(qemuArguments(c), "-display"), QStringList("dbus,p2p=yes,gl=off"));
@@ -171,6 +178,21 @@ private slots:
         HostFacts g;
         parseCpuInfo("Features\t: cpucfg lam ual fpu lsx\n", &g);
         QVERIFY(!g.lvz && g.lsx && !g.lbt);
+    }
+
+    void gpuOrder() {
+        // The monitor is on the Intel GPU, the AMD GPU only computes.
+        QList<GpuInfo> g{{"a", "amdgpu", false}, {"b", "xe", true}};
+        sortGpus(&g);
+        QCOMPARE(g.first().node, "b");
+        g = {{"a", "xe", true}, {"b", "amdgpu", true}};
+        sortGpus(&g);
+        QCOMPARE(g.first().node, "b");
+        g = {{"a", "nouveau", false}, {"b", "amdgpu", false}};  // a monitor on a card without 3D, or none
+        sortGpus(&g);
+        QCOMPARE(g.first().node, "b");
+        QVERIFY(kernelMapsGpuMemory("6.13.0-rc1") && kernelMapsGpuMemory("7.1.13-aosc-main-16k"));
+        QVERIFY(!kernelMapsGpuMemory("6.12.97") && !kernelMapsGpuMemory("6.6.0-loong64-desktop"));
     }
 
     void hostChecks() {

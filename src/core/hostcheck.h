@@ -11,6 +11,7 @@ struct Paths;
 struct GpuInfo {
     QString node;    // /dev/dri/renderD128
     QString driver;  // amdgpu
+    bool hasScreen = false;  // a monitor is connected to it
 };
 
 struct HostFacts {
@@ -20,7 +21,8 @@ struct HostFacts {
     bool kvmHasLbt = false;  // only known when KVM can be used
     int cpus = 1;
     qint64 memoryMb = 0, memoryFreeMb = 0, diskFreeMb = 0;
-    QList<GpuInfo> gpus;  // nodes that this user may open
+    QList<GpuInfo> gpus;  // nodes that this user may open, the one to use first
+    bool gpuMemoryInGuest = true;  // KVM can give the memory of a GPU to virtual machines
 };
 
 struct CheckResult {
@@ -34,6 +36,9 @@ struct CheckResult {
 
 // The text of /proc/cpuinfo -> the three CPU features
 void parseCpuInfo(const QByteArray& cpuinfo, HostFacts* facts);
+// Puts the GPU to use first.
+void sortGpus(QList<GpuInfo>* gpus);
+bool kernelMapsGpuMemory(const QString& version);
 HostFacts readHostFacts(const QString& dataDir);
 QList<CheckResult> checkHost(const HostFacts& f);
 bool canRun(const QList<CheckResult>& results);

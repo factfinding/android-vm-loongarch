@@ -144,6 +144,7 @@ private slots:
         int answers = 0;
         a.call("apps.list", {}, [&](const QJsonValue& r, const QString& e) { apps = r, error = e, answers++; });
         QTRY_COMPARE(answers, 1);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
         QCOMPARE(apps.toArray().size(), 2);
         QCOMPARE(apps[0]["label"].toString(), "示例一");
         a.call("unknown", {}, [&](const QJsonValue&, const QString& e) { error = e, answers++; });

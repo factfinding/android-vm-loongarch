@@ -226,6 +226,7 @@ void Backend::start() {
     if (!facts_.gpus.isEmpty()) {
         c.renderNode = facts_.gpus.first().node;
         c.gpuDriver = facts_.gpus.first().driver;
+        c.gpuMemoryInGuest = facts_.gpuMemoryInGuest;
     }
     vm_.paths().create();
     c.properties = androidProperties(settings_);

@@ -13,6 +13,7 @@
 #include <QStorageInfo>
 #include <QSysInfo>
 #include <QThread>
+#include <QVersionNumber>
 #include <algorithm>
 
 namespace avm {
@@ -50,7 +51,43 @@ bool kvmOffersLbt(int kvm) {
 #endif
 }
 
+// Whether a monitor is connected to the card of a render node
+bool hasScreen(const QString& renderNode) {
+    const QDir cards(QStringLiteral("/sys/class/drm/%1/device/drm").arg(renderNode));
+    for (const QString& card : cards.entryList({QStringLiteral("card*")}, QDir::Dirs)) {
+        const QDir connectors(cards.filePath(card));
+        for (const QString& c : connectors.entryList({card + QStringLiteral("-*")}, QDir::Dirs)) {
+            QFile status(connectors.filePath(c) + QStringLiteral("/status"));
+            if (status.open(QIODevice::ReadOnly) && status.readAll().trimmed() == "connected") return true;
+        }
+    }
+    return false;
+}
+
+QString gpuName(const QString& driver) {
+    if (driver == QStringLiteral("amdgpu") || driver == QStringLiteral("radeon")) return QStringLiteral("AMD");
+    if (driver == QStringLiteral("xe") || driver == QStringLiteral("i915")) return QStringLiteral("Intel");
+    if (driver == QStringLiteral("nouveau")) return QStringLiteral("NVIDIA");
+    return driver;
+}
+
 }  // namespace
+
+void sortGpus(QList<GpuInfo>* gpus) {
+    // The desktop runs on the GPU with the monitor, and it cannot always show what another one has drawn
+    // (an Intel GPU next to an AMD GPU without a monitor does not). Among equals AMD is the fastest here.
+    std::stable_sort(gpus->begin(), gpus->end(), [](const GpuInfo& a, const GpuInfo& b) {
+        const auto rank = [](const GpuInfo& g) {
+            return (g.hasScreen ? 0 : 2) + (g.driver == QStringLiteral("amdgpu") ? 0 : 1);
+        };
+        return rank(a) < rank(b);
+    });
+}
+
+bool kernelMapsGpuMemory(const QString& version) {
+    // QEMU's manual asks for Linux 6.13: older KVM refuses some pages of a GPU, which stops the machine.
+    return QVersionNumber::fromString(version) >= QVersionNumber(6, 13);
+}
 
 HostFacts readHostFacts(const QString& dataDir) {
     HostFacts f;
@@ -83,11 +120,10 @@ HostFacts readHostFacts(const QString& dataDir) {
         const QString node = QStringLiteral("/dev/dri/") + n;
         if (access(QFile::encodeName(node).constData(), R_OK | W_OK) != 0) continue;
         const QString driver = QFileInfo(QStringLiteral("/sys/class/drm/%1/device/driver").arg(n)).canonicalFilePath();
-        f.gpus.append({node, QFileInfo(driver).fileName()});
+        f.gpus.append({node, QFileInfo(driver).fileName(), hasScreen(n)});
     }
-    // The GPU that works best first
-    std::stable_partition(f.gpus.begin(), f.gpus.end(),
-                          [](const GpuInfo& g) { return g.driver == QStringLiteral("amdgpu"); });
+    sortGpus(&f.gpus);
+    f.gpuMemoryInGuest = kernelMapsGpuMemory(QSysInfo::kernelVersion());
     return f;
 }
 
@@ -118,8 +154,10 @@ QList<CheckResult> checkHost(const HostFacts& f) {
 
     if (f.gpus.isEmpty()) {
         r.append({"gpu", R::Warning, "显卡", "没有可用的 3D 显卡，画面会很慢"});
+    } else if (!f.gpuMemoryInGuest) {
+        r.append({"gpu", R::Warning, "显卡", gpuName(f.gpus.first().driver) + "，系统内核低于 6.13，3D 会比较慢，也没有 Vulkan；升级内核可以解决"});
     } else if (f.gpus.first().driver != QStringLiteral("amdgpu")) {
-        r.append({"gpu", R::Warning, "显卡", QStringLiteral("%1：没有测试过，可能有画面问题").arg(f.gpus.first().driver)});
+        r.append({"gpu", R::Warning, "显卡", gpuName(f.gpus.first().driver) + "，可以使用 3D，但没有 AMD 显卡那么快"});
     } else {
         r.append({"gpu", R::Ok, "显卡", "AMD，支持完整的 3D 加速"});
     }

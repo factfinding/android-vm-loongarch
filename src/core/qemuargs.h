@@ -21,6 +21,7 @@ struct QemuConfig {
 
     QString renderNode;  // /dev/dri/renderD128; empty: no 3D
     QString gpuDriver;   // the host's kernel driver of that node
+    bool gpuMemoryInGuest = true;  // see HostFacts
     QString pulseSocket;  // of PulseAudio or PipeWire; empty: ALSA
 
     QString qmpSocket, agentSocket, serialLog, pidFile;

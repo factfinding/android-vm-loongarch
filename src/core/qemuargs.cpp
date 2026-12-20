@@ -13,8 +13,13 @@ QString esc(QString path) { return path.replace(u',', QStringLiteral(",,")); }
 QString effectiveGpu(const QemuConfig& c) {
     if (c.renderNode.isEmpty()) return QStringLiteral("2d");
     if (c.settings.gpu != QStringLiteral("auto")) return c.settings.gpu;
-    // Native context: the guest uses the host's GPU driver almost directly. Only amdgpu has it so far.
-    return c.gpuDriver == QStringLiteral("amdgpu") ? QStringLiteral("native") : QStringLiteral("virgl");
+    // OpenGL goes through the host's driver, without Vulkan. The other two need the GPU's memory in the guest.
+    if (!c.gpuMemoryInGuest) return QStringLiteral("virgl");
+    // Native context: the guest uses the host's GPU driver almost directly. On LoongArch only amdgpu has it:
+    // virglrenderer knows Intel's i915 too, but not xe, and Linux has i915 only for x86.
+    if (c.gpuDriver == QStringLiteral("amdgpu")) return QStringLiteral("native");
+    // OpenGL as with virgl, and Vulkan through the host's driver, when the host has one for the GPU
+    return QStringLiteral("venus");
 }
 
 QStringList qemuArguments(const QemuConfig& c) {

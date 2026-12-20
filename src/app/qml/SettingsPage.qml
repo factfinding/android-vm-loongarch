@@ -90,8 +90,8 @@ Item {
                             options: [
                                 { text: "自动", value: "auto" },
                                 { text: "直通驱动（AMD）", value: "native" },
-                                { text: "Vulkan 转发", value: "venus" },
-                                { text: "OpenGL 转发", value: "virgl" },
+                                { text: "转发", value: "venus" },
+                                { text: "转发，没有 Vulkan", value: "virgl" },
                                 { text: "不用显卡（慢）", value: "2d" }
                             ]
                             value: page.s.gpu
@@ -231,7 +231,7 @@ Item {
 
                     SettingRow {
                         title: "ADB 调试"
-                        detail: page.s.adb ? "地址是 127.0.0.1:" + page.s.adbPort + "。这台电脑上的任何程序都能控制安卓" : "给开发者用，平时不要打开"
+                        detail: page.s.adb ? "地址是 127.0.0.1:" + page.s.adbPort + "。第一次连接时，要在安卓里点允许" : "给开发者用，平时不要打开"
                         Toggle {
                             value: page.s.adb
                             onChosen: v => Backend.set("adb", v)

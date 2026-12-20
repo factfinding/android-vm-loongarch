@@ -14,4 +14,4 @@ init 只接受这张表里的名字，其他的忽略并写日志：
 | `berberis.fz_ignore`、`berberis.fast_nan`、`berberis.fast_estimate` | 翻译的三个浮点设置，`0` 或 `1` |
 | `persist.sys.timezone` | 电脑的时区 |
 | `ro.product.locale` | 电脑的语言；用户在安卓里选了语言以后就不再起作用 |
-| `ro.avm.adb` | `1` 时打开 5555 端口的 adb，`0` 时不启动 adbd |
+| `ro.avm.adb` | `1` 时打开 5555 端口的 adb，第一次连接要在安卓里确认；`0`（镜像的默认值）时不启动 adbd，USB 调试也显示为关闭 |

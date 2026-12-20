@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QTimer>
 #include <QUrl>
 #include <memory>
 #include <optional>
@@ -66,6 +67,7 @@ signals:
     void failed(const QString& error);
 
 private:
+    void requestManifest();
     void nextFile();
     void startDownload();
     void readReply();
@@ -77,6 +79,8 @@ private:
     QString directory_;
     QNetworkAccessManager network_;
     QPointer<QNetworkReply> reply_;
+    QUrl manifestUrl_;
+    QTimer manifestRetry_;
     ImageManifest manifest_;
     QCryptographicHash hash_{QCryptographicHash::Sha256};
     std::unique_ptr<QFile> file_;

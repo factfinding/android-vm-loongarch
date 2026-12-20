@@ -150,6 +150,26 @@ private slots:
         QCOMPARE(s.requests, QStringList({"system.img:0", "vendor.img:0"}));
     }
 
+    void manifestAgain() {
+        Server s;
+        fill(s);
+        s.cutAfter = 20;
+        QTemporaryDir dir;
+        ImageStore store(dir.path());
+        QVERIFY(manifest(s, store));
+        QCOMPARE(s.requests, QStringList({"manifest.json:0", "manifest.json:0"}));
+        // No third request after a cancel
+        s.cutAfter = 20;
+        QSignalSpy ready(&store, &ImageStore::manifestReady);
+        store.fetchManifest(s.url("manifest.json"));
+        QVERIFY(QTest::qWaitFor([&] { return s.requests.size() == 3; }));
+        QTest::qWait(300);
+        store.cancel();
+        QTest::qWait(1200);
+        QCOMPARE(s.requests.size(), 3);
+        QCOMPARE(ready.count(), 0);
+    }
+
     void badManifests() {
         QString e;
         QVERIFY(!ImageManifest::parse("{", QUrl(), &e));
@@ -160,6 +180,7 @@ private slots:
         QTemporaryDir dir;
         ImageStore store(dir.path());
         QVERIFY(!manifest(s, store));  // 404
+        QCOMPARE(s.requests.size(), 1);
         QVERIFY(!store.isBusy());
     }
 

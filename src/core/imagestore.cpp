@@ -9,7 +9,6 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QThreadPool>
-#include <QTimer>
 #include <algorithm>
 
 namespace avm {
@@ -17,6 +16,7 @@ namespace avm {
 namespace {
 
 constexpr int kMaxAttempts = 5;
+constexpr int kManifestAttempts = 3;
 
 // The version names a directory.
 bool isVersion(const QString& v) {
@@ -66,6 +66,8 @@ std::optional<ImageManifest> ImageManifest::parse(const QByteArray& json, const 
 ImageStore::ImageStore(const QString& directory, QObject* parent) : QObject(parent), directory_(directory) {
     network_.setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy);
     network_.setTransferTimeout(30000);
+    manifestRetry_.setSingleShot(true);
+    connect(&manifestRetry_, &QTimer::timeout, this, &ImageStore::requestManifest);
 }
 
 ImageStore::~ImageStore() {
@@ -118,11 +120,24 @@ QString ImageStore::partDirectory() const { return directory_ + QStringLiteral("
 void ImageStore::fetchManifest(const QUrl& url) {
     if (busy_) return;
     busy_ = true;
-    auto* r = network_.get(QNetworkRequest(url));
+    attempts_ = 0;
+    manifestUrl_ = url;
+    requestManifest();
+}
+
+void ImageStore::requestManifest() {
+    auto* r = network_.get(QNetworkRequest(manifestUrl_));
     reply_ = r;
     connect(r, &QNetworkReply::finished, this, [this, r] {
         r->deleteLater();
         if (!busy_ || reply_ != r) return;
+        // Also a connection that was kept from an earlier request and that the server has closed meanwhile
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool refused = status >= 400 && status < 500;
+        if (r->error() != QNetworkReply::NoError && !refused && ++attempts_ < kManifestAttempts) {
+            manifestRetry_.start(1000 * attempts_);
+            return;
+        }
         busy_ = false;
         if (r->error() != QNetworkReply::NoError) {
             emit failed(QStringLiteral("下载镜像清单失败：") + r->errorString());
@@ -332,6 +347,7 @@ void ImageStore::fail(const QString& error) {
 void ImageStore::cancel() {
     if (!busy_) return;
     busy_ = false;
+    manifestRetry_.stop();
     file_.reset();  // what is there stays for the next attempt
     if (reply_) {
         QNetworkReply* r = reply_;

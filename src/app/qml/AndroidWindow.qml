@@ -52,6 +52,7 @@ AppWindow {
         focus: true
         display: Backend.display
         screenRotation: Backend.screenRotation
+        keyMapping: Backend.keyMapping
         onBackRequested: tapKey(158)
         // The window turns with Android's screen.
         onScreenSizeChanged: {
@@ -61,6 +62,107 @@ AppWindow {
             if (Math.abs(now - shape) > 0.01 && w.visibility === Window.Windowed)
                 w.fit()
             shape = now
+        }
+    }
+
+    // The keys of the mapping, small on the picture
+    Item {
+        id: hints
+
+        readonly property rect pr: view.pictureRect
+
+        anchors.fill: view
+        visible: Backend.keyHints && view.mappingOn && !editor.visible && view.hasPicture
+        opacity: 0.55
+
+        component Hint: Rectangle {
+            property string text
+            property real cx
+            property real cy
+
+            x: cx - width / 2
+            y: cy - height / 2
+            width: Math.max(24, label.implicitWidth + 10)
+            height: 24
+            radius: 12
+            color: "#1a1e22"
+            border.width: 1
+            border.color: "white"
+
+            Text {
+                id: label
+
+                anchors.centerIn: parent
+                text: parent.text
+                color: "white"
+                font.pixelSize: Theme.small
+            }
+        }
+
+        Repeater {
+            model: view.keyMapping
+
+            delegate: Item {
+                id: h
+
+                required property var modelData
+                readonly property real cx: hints.pr.x + modelData.x * hints.pr.width
+                readonly property real cy: hints.pr.y + modelData.y * hints.pr.height
+                readonly property real r: (modelData.size || 0) * hints.pr.height
+
+                Hint {
+                    visible: h.modelData.kind !== "stick"
+                    cx: h.cx
+                    cy: h.cy
+                    text: view.keyName(h.modelData.key || 0)
+                }
+                Repeater {
+                    model: h.modelData.kind === "stick" ? [["up", 0, -1], ["left", -1, 0], ["down", 0, 1], ["right", 1, 0]] : []
+
+                    delegate: Hint {
+                        required property var modelData
+
+                        cx: h.cx + modelData[1] * h.r
+                        cy: h.cy + modelData[2] * h.r
+                        text: view.keyName(h.modelData[modelData[0]] || 0)
+                    }
+                }
+            }
+        }
+    }
+
+    // What the mapping does now
+    Rectangle {
+        readonly property string text: view.aiming ? "鼠标正在控制视角，按 Esc 退出"
+            : !view.mappingOn && !editor.visible && view.keyMapping.length > 0 ? "按键映射已暂停，按 F12 恢复" : ""
+
+        visible: text !== ""
+        anchors.horizontalCenter: view.horizontalCenter
+        y: 12
+        width: chip.implicitWidth + 24
+        height: 30
+        radius: 15
+        color: "#cc1a1e22"
+
+        Text {
+            id: chip
+
+            anchors.centerIn: parent
+            text: parent.text
+            color: Theme.barText
+            font.pixelSize: Theme.small
+        }
+    }
+
+    KeyEditor {
+        id: editor
+
+        objectName: "keyEditor"
+        anchors.fill: view
+        view: view
+        onClosed: {
+            view.mappingOn = true
+            view.forceActiveFocus()
         }
     }
 
@@ -206,8 +308,8 @@ AppWindow {
             }
             component Tool: BarButton {
                 Layout.alignment: Qt.AlignHCenter
-                // Ten of them, also in a low window
-                implicitHeight: Math.min(38, (bar.height - 64) / 10)
+                // Eleven of them, also in a low window
+                implicitHeight: Math.min(38, (bar.height - 64) / 11)
                 enabled: view.hasPicture && Backend.screenReady
             }
 
@@ -244,6 +346,17 @@ AppWindow {
                 enabled: Backend.phase === Backend.On
                 onClicked: Backend.rotate()
             }
+            Tool {
+                text: Backend.foregroundPackage !== "" ? "按键映射" : "按键映射（先打开一个应用）"
+                iconName: "keyboard"
+                enabled: view.hasPicture && Backend.screenReady && Backend.foregroundPackage !== ""
+                onClicked: {
+                    if (editor.visible)
+                        return
+                    view.mappingOn = false
+                    editor.open()
+                }
+            }
             Separator {}
             Tool {
                 objectName: "screenshot"
@@ -276,5 +389,18 @@ AppWindow {
                 })
             }
         }
+    }
+
+    // While aiming the mouse belongs to the game: hidden, and nothing else gets it.
+    MouseArea {
+        anchors.fill: parent
+        visible: view.aiming
+        hoverEnabled: true
+        acceptedButtons: Qt.AllButtons
+        cursorShape: Qt.BlankCursor
+        onPressed: mouse => view.aimButton(mouse.button, true)
+        onReleased: mouse => view.aimButton(mouse.button, false)
+        onPositionChanged: mouse => view.aimPointer(mapToGlobal(mouse.x, mouse.y))
+        onWheel: wheel => wheel.accepted = true
     }
 }

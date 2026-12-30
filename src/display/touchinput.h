@@ -31,6 +31,12 @@ public:
     // Fingers of a real touch screen; id is the system's number of the finger.
     void finger(DisplayClient::Touch kind, int id, QPointF p);
 
+    // Fingers that something else places, as the key mapping. place() gives the finger's slot, or -1 when every
+    // slot is taken; cancel() lifts these fingers too.
+    int place(QPointF p);
+    void shift(int slot, QPointF p);
+    void lift(int slot);
+
     // Time has passed. True while a movement goes on: call again after kTickMs.
     bool tick(int ms);
     // Every finger leaves, for instance because the window lost the focus.
@@ -46,6 +52,7 @@ private:
     QPointF finger2() const;
     QPointF clamped(QPointF p) const;
     bool hasRoom(double next) const;
+    int freeSlot() const;
 
     Send send_;
     QSizeF screen_;
@@ -59,6 +66,7 @@ private:
     int resting_ = 0;
 
     QHash<int, int> slots_;  // real fingers
+    QHash<int, QPointF> placed_;  // slots of place(), where their fingers are
 };
 
 }  // namespace avm

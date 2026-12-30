@@ -41,6 +41,11 @@ class Backend : public QObject {
     Q_PROPERTY(bool active READ isActive NOTIFY phaseChanged)
     Q_PROPERTY(bool screenReady READ isScreenReady NOTIFY screenReadyChanged)
     Q_PROPERTY(QString foreground READ foreground NOTIFY foregroundChanged)
+    Q_PROPERTY(QString foregroundPackage READ foregroundPackage NOTIFY foregroundChanged)
+    // The key mapping of the application in front, see KeyMapping::toJson(); empty on Android's home screen
+    Q_PROPERTY(QVariantList keyMapping READ keyMapping NOTIFY keyMappingChanged)
+    // The keys of the mapping are shown on Android's screen.
+    Q_PROPERTY(bool keyHints READ keyHints WRITE setKeyHints NOTIFY keyMappingChanged)
     Q_PROPERTY(int screenRotation READ screenRotation NOTIFY screenRotationChanged)
     Q_PROPERTY(avm::DisplayClient* display READ display CONSTANT)
     Q_PROPERTY(avm::AppsModel* apps READ apps CONSTANT)
@@ -81,6 +86,10 @@ public:
     // Android itself has drawn something since it was started.
     bool isScreenReady() const { return screenReady_; }
     QString foreground() const { return foreground_; }
+    QString foregroundPackage() const { return foregroundPackage_; }
+    QVariantList keyMapping() const;
+    bool keyHints() const { return keyHints_; }
+    void setKeyHints(bool on);
     int screenRotation() const { return screenRotation_; }
     DisplayClient* display() { return &display_; }
     AppsModel* apps() { return &apps_; }
@@ -128,6 +137,8 @@ public:
     Q_INVOKABLE void screenshot(avm::VmView* view);
     // The window with Android has the keyboard now: take the text of the clipboard along.
     Q_INVOKABLE void shareClipboard();
+    // For the application in front
+    Q_INVOKABLE void setKeyMapping(const QVariantList& mapping);
 
     // From the command line or from another start of the program
     void handleArguments(const QStringList& arguments);
@@ -136,6 +147,7 @@ signals:
     void phaseChanged();
     void screenReadyChanged();
     void foregroundChanged();
+    void keyMappingChanged();
     void screenRotationChanged();
     void checksChanged();
     void imageChanged();
@@ -166,6 +178,7 @@ private:
     void nextTransfer();
     void setInstall(bool installing, double progress, const QString& text);
     void launchPending();
+    void saveKeyMappings();
 
     static Backend* instance_;
 
@@ -180,7 +193,9 @@ private:
     int displayAttempts_ = 0;
     quint64 scanoutsBefore_ = 0;  // from before Android's last start
     bool screenReady_ = false;
-    QString foreground_;
+    QString foreground_, foregroundPackage_;
+    QJsonObject keyMappings_;  // package -> mapping
+    bool keyHints_ = true;
     int screenRotation_ = 0;
     QString pendingApp_;
     QString clipboardText_;  // what both sides have

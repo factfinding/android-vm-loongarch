@@ -8,6 +8,9 @@
 #include <QClipboard>
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QKeyEvent>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QTest>
@@ -107,6 +110,19 @@ public:
             QList<int> k;
             for (const QString& s : a.mid(1)) k << s.toInt();
             view_->tapKeys(k);
+        } else if (a[0] == "mapping") {  // JSON of KeyMapping::toJson(), for the application in front
+            backend_.setKeyMapping(QJsonDocument::fromJson(rest.toUtf8()).array().toVariantList());
+            QTest::qWait(50);
+            r = QString::number(view_->keyMapping().size());
+        } else if (a[0] == "edit") {  // the editor of the key mapping opens
+            view_->setMappingOn(false);
+            QMetaObject::invokeMethod(android_->findChild<QObject*>("keyEditor"), "open");
+        } else if (a[0] == "press" || a[0] == "release") {  // a key by its Linux number, as the keyboard sends it
+            QKeyEvent e(a[0] == "press" ? QEvent::KeyPress : QEvent::KeyRelease, Qt::Key_unknown, Qt::NoModifier,
+                        quint32(number(1) + 8), 0, 0);
+            view_->forceActiveFocus();
+            QCoreApplication::sendEvent(android_, &e);
+            r = view_->isAiming() ? "aiming" : view_->isMappingOn() ? "mapping on" : "mapping off";
         } else if (a[0] == "tap" || a[0] == "drag") {
             const QPoint from = inWindow({number(1), number(2)});
             QTest::mousePress(android_, Qt::LeftButton, {}, from);

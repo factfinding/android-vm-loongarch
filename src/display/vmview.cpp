@@ -11,6 +11,7 @@
 #include <QQuickWindow>
 #include <QSGSimpleTextureNode>
 #include <QSGTexture>
+#include <QJsonArray>
 #include <QTouchEvent>
 #include <QWheelEvent>
 #include <QtQuick/qsgtexture_platform.h>
@@ -172,10 +173,14 @@ VmView::VmView(QQuickItem* parent)
     : QQuickItem(parent), touch_([this](DisplayClient::Touch kind, int slot, QPointF p) {
           const QPointF at = toPanel(p, panelSize_, rotation_);
           if (display_) display_->touch(kind, slot, at.x(), at.y());
-      }) {
+      }),
+      mapper_({[this](QPointF p) { return touch_.place(p); }, [this](int slot, QPointF p) { touch_.shift(slot, p); },
+               [this](int slot) { touch_.lift(slot); }}),
+      lock_([this](QPointF delta) { moveLook(delta); }) {
     setFlag(ItemHasContents);
     setFlag(ItemIsFocusScope, false);
-    setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
+    setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton | Qt::BackButton |
+                            Qt::ForwardButton);
     setAcceptTouchEvents(true);
     setActiveFocusOnTab(false);
     gestureTimer_.setTimerType(Qt::PreciseTimer);
@@ -183,12 +188,18 @@ VmView::VmView(QQuickItem* parent)
     connect(&gestureTimer_, &QTimer::timeout, this, [this] {
         if (!touch_.tick(TouchInput::kTickMs)) gestureTimer_.stop();
     });
+    lookTimer_.setInterval(KeyMapper::kTickMs);
+    connect(&lookTimer_, &QTimer::timeout, this, [this] {
+        if (!mapper_.tick(KeyMapper::kTickMs)) lookTimer_.stop();
+    });
+    mapper_.aimingChanged = [this](bool aiming) { onAiming(aiming); };
 }
 
-VmView::~VmView() = default;
+VmView::~VmView() { mapper_.aimingChanged = nullptr; }
 
 void VmView::setDisplay(DisplayClient* display) {
     if (display_ == display) return;
+    mapper_.cancel();
     touch_.cancel();
     releaseKeys();
     if (display_) display_->disconnect(this);
@@ -207,8 +218,10 @@ void VmView::onFrame() {
     panelSize_ = f.size();
     if (const QSize s = rotation_ % 2 ? panelSize_.transposed() : panelSize_; s != screenSize_) {
         screenSize_ = s;
+        mapper_.setScreen(s);
         touch_.setScreen(s);
         emit screenSizeChanged();
+        emit pictureRectChanged();
     }
     if (hasPicture_ == f.isNull()) {
         hasPicture_ = !f.isNull();
@@ -220,6 +233,7 @@ void VmView::onFrame() {
 void VmView::setScreenRotation(int rotation) {
     rotation &= 3;
     if (rotation == rotation_) return;
+    mapper_.cancel();
     touch_.cancel();
     rotation_ = rotation;
     emit screenRotationChanged();
@@ -338,8 +352,66 @@ void VmView::itemChange(ItemChange change, const ItemChangeData& value) {
     QQuickItem::itemChange(change, value);
 }
 
+namespace {
+int linuxButton(int qtButton) {
+    switch (qtButton) {
+        case Qt::LeftButton: return buttons::kLeft;
+        case Qt::RightButton: return buttons::kRight;
+        case Qt::MiddleButton: return buttons::kMiddle;
+        case Qt::BackButton: return buttons::kSide;
+        case Qt::ForwardButton: return buttons::kExtra;
+        default: return 0;
+    }
+}
+}  // namespace
+
+void VmView::geometryChange(const QRectF& now, const QRectF& before) {
+    QQuickItem::geometryChange(now, before);
+    if (now.size() != before.size()) emit pictureRectChanged();
+}
+
+QVariantList VmView::keyMapping() const { return mapper_.mapping().toJson().toVariantList(); }
+
+void VmView::setKeyMapping(const QVariantList& mapping) {
+    const KeyMapping m = KeyMapping::fromJson(QJsonArray::fromVariantList(mapping));
+    if (m == mapper_.mapping()) return;
+    mapper_.setMapping(m);
+    emit keyMappingChanged();
+}
+
+void VmView::setMappingOn(bool on) {
+    if (on == mappingOn_) return;
+    if (!on) mapper_.cancel();
+    mappingOn_ = on;
+    emit mappingOnChanged();
+}
+
+void VmView::onAiming(bool aiming) {
+    if (aiming && window()) {
+        lock_.lock(window(), mapToGlobal(pictureRect().center()).toPoint());
+    } else {
+        lock_.unlock();
+        lookTimer_.stop();
+    }
+    emit aimingChanged();
+}
+
+void VmView::moveLook(QPointF delta) {
+    if (!mapper_.isAiming()) return;
+    mapper_.look(delta);
+    if (!lookTimer_.isActive()) lookTimer_.start();
+}
+
+void VmView::aimButton(int qtButton, bool down) {
+    if (mappingOn_) mapper_.button(linuxButton(qtButton), down);
+}
+
+void VmView::aimPointer(QPointF global) { lock_.pointerAt(global); }
+
 void VmView::mousePressEvent(QMouseEvent* e) {
     forceActiveFocus(Qt::MouseFocusReason);
+    // A button can turn aiming on.
+    if (mappingOn_ && mapper_.button(linuxButton(e->button()), true)) return;
     if (e->button() == Qt::LeftButton && pictureRect().contains(e->position()))
         touch_.press(toScreen(e->position()));
     else if (e->button() == Qt::RightButton)
@@ -349,6 +421,7 @@ void VmView::mousePressEvent(QMouseEvent* e) {
 void VmView::mouseMoveEvent(QMouseEvent* e) { touch_.move(toScreen(e->position())); }
 
 void VmView::mouseReleaseEvent(QMouseEvent* e) {
+    if (mapper_.button(linuxButton(e->button()), false)) return;
     if (e->button() != Qt::LeftButton) return;
     touch_.move(toScreen(e->position()));
     touch_.release();
@@ -398,6 +471,16 @@ void VmView::key(QKeyEvent* e, bool down) {
     e->accept();
     if (e->isAutoRepeat()) return;  // Android repeats by itself.
     const int k = linuxFromNative(e->nativeScanCode());
+    // F12 turns the mapping off and on, for instance to type a message in a game.
+    constexpr int kF12 = 88;
+    if (k == kF12 && !mapper_.mapping().isEmpty()) {
+        if (down) setMappingOn(!mappingOn_);
+        return;
+    }
+    if (down ? mappingOn_ && mapper_.key(k, true) : mapper_.key(k, false)) {
+        if (!lookTimer_.isActive()) lookTimer_.start();  // sticks move in steps
+        return;
+    }
     const int q = qnumFromLinux(k);
     if (!q || !display_) return;
     if (down)
@@ -417,6 +500,7 @@ void VmView::releaseKeys() {
 }
 
 void VmView::focusOutEvent(QFocusEvent* e) {
+    mapper_.cancel();
     releaseKeys();
     touch_.cancel();
     QQuickItem::focusOutEvent(e);

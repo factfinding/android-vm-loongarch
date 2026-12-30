@@ -7,6 +7,9 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
 #include <QSaveFile>
@@ -36,6 +39,11 @@ Backend::Backend(const Paths& paths, QObject* parent)
     settings_ = loadSettings(paths.settingsFile(), VmSettings::forHost(facts_.cpus, facts_.memoryMb), &error);
     if (!error.isEmpty()) qWarning("%s", qPrintable(error));
     running_ = settings_;
+    if (QFile f(paths.keyMappingsFile()); f.open(QIODevice::ReadOnly)) {
+        const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+        keyMappings_ = o["apps"].toObject();
+        keyHints_ = o["hints"].toBool(true);
+    }
 
     displayRetry_.setSingleShot(true);
     displayRetry_.setInterval(500);
@@ -262,7 +270,9 @@ void Backend::onState() {
         displayRetry_.stop();
         display_.close();
         foreground_.clear();
+        foregroundPackage_.clear();
         emit foregroundChanged();
+        emit keyMappingChanged();
         transfers_.clear();
         transferring_ = false;
         installTimer_.stop();
@@ -317,10 +327,44 @@ void Backend::onEvent(const QString& name, const QJsonObject& params) {
         QGuiApplication::clipboard()->setText(text);
     } else if (name == QStringLiteral("foreground")) {
         foreground_ = params["label"].toString().simplified();
+        const QString package = foreground_.isEmpty() ? QString() : params["package"].toString();
+        const bool other = package != foregroundPackage_;
+        foregroundPackage_ = package;
         emit foregroundChanged();
+        if (other) emit keyMappingChanged();
     } else if (name == QStringLiteral("rotation")) {
         setScreenRotation(params["rotation"].toInt());
     }
+}
+
+QVariantList Backend::keyMapping() const {
+    if (foregroundPackage_.isEmpty()) return {};
+    return keyMappings_[foregroundPackage_].toArray().toVariantList();
+}
+
+void Backend::setKeyMapping(const QVariantList& mapping) {
+    if (foregroundPackage_.isEmpty()) return;
+    const QJsonArray a = QJsonArray::fromVariantList(mapping);
+    if (a.isEmpty())
+        keyMappings_.remove(foregroundPackage_);
+    else
+        keyMappings_[foregroundPackage_] = a;
+    saveKeyMappings();
+    emit keyMappingChanged();
+}
+
+void Backend::setKeyHints(bool on) {
+    if (on == keyHints_) return;
+    keyHints_ = on;
+    saveKeyMappings();
+    emit keyMappingChanged();
+}
+
+void Backend::saveKeyMappings() {
+    QSaveFile f(vm_.paths().keyMappingsFile());
+    const QJsonObject o{{"hints", keyHints_}, {"apps", keyMappings_}};
+    if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(o).toJson()) < 0 || !f.commit())
+        emit message(QStringLiteral("按键映射没有存好：") + f.errorString(), true);
 }
 
 void Backend::setScreenRotation(int rotation) {

@@ -155,10 +155,8 @@ void TouchInput::finger(Touch kind, int id, QPointF p) {
     if (kind == Touch::Begin) {
         if (it != slots_.end()) return;
         endGesture();
-        const QList<int> used = slots_.values();
-        int slot = kFirstFingerSlot;
-        while (used.contains(slot)) slot++;
-        if (slot >= kSlots) return;
+        const int slot = freeSlot();
+        if (slot < 0) return;
         slots_.insert(id, slot);
         send_(kind, slot, p);
         return;
@@ -168,10 +166,46 @@ void TouchInput::finger(Touch kind, int id, QPointF p) {
     if (kind != Touch::Update) slots_.erase(it);
 }
 
+int TouchInput::freeSlot() const {
+    const QList<int> used = slots_.values();
+    for (int slot = kFirstFingerSlot; slot < kSlots; slot++) {
+        if (!used.contains(slot) && !placed_.contains(slot)) return slot;
+    }
+    return -1;
+}
+
+int TouchInput::place(QPointF p) {
+    const int slot = freeSlot();
+    if (slot < 0 || screen_.isEmpty()) return -1;
+    endGesture();
+    p = clamped(p);
+    placed_.insert(slot, p);
+    send_(Touch::Begin, slot, p);
+    return slot;
+}
+
+void TouchInput::shift(int slot, QPointF p) {
+    auto it = placed_.find(slot);
+    if (it == placed_.end()) return;
+    p = clamped(p);
+    if (p == *it) return;
+    *it = p;
+    send_(Touch::Update, slot, p);
+}
+
+void TouchInput::lift(int slot) {
+    if (auto it = placed_.find(slot); it != placed_.end()) {
+        const QPointF p = *it;
+        placed_.erase(it);
+        send_(Touch::End, slot, p);
+    }
+}
+
 void TouchInput::cancel() {
     endGesture();
     release();
     for (int slot : std::exchange(slots_, {})) send_(Touch::Cancel, slot, {});
+    for (int slot : std::exchange(placed_, {}).keys()) send_(Touch::Cancel, slot, {});
 }
 
 }  // namespace avm

@@ -97,6 +97,10 @@ void AgentClient::call(const QString& method, const QJsonObject& params, Reply r
     socket_.write(encodeJson(o));
 }
 
+void AgentClient::notify(const QString& method, const QJsonObject& params) {
+    if (online_) socket_.write(encodeJson({{"method", method}, {"params", params}}));
+}
+
 void AgentClient::sendFile(const QString& file, const QString& method, const QJsonObject& params,
                            Progress progress, Reply reply, int timeoutMs) {
     auto u = std::make_shared<Upload>();

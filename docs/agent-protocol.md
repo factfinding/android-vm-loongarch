@@ -34,6 +34,9 @@
 | `rotate` | | 横竖屏切换 |
 | `clipboard.set` | `text` | |
 | `power` | `action`: `shutdown`、`reboot` | |
+| `gamepad.add` | `pad`（程序给的编号）、`name`、`bus`、`vendor`、`product`、`version`、`keys`（按键的 Linux 编号）、`axes`（每个轴 `[编号, 当前值, 最小, 最大, fuzz, flat, resolution]`） | 安卓用 uinput 建一个同样的设备 |
+| `gamepad.input` | `pad`、`events`：`[类型, 编号, 值, ...]`，只有 `EV_KEY` 和 `EV_ABS`，最后由安卓补上 `SYN_REPORT` | 不带 `id`，没有回答 |
+| `gamepad.remove` | `pad` | |
 
 | 事件 | 参数 |
 |---|---|
@@ -45,3 +48,4 @@
 | `rotation` | `rotation`：安卓画的内容在画面里顺时针转了几个 90 度，程序把它转回来 |
 
 密码管理器之类标成敏感的剪贴板内容不发给主机。不认识的方法回答错误，所以新的程序可以用旧的镜像。
+没有 `id` 的请求不回答，出了错也不回答。程序断开或者服务重新启动时，安卓删掉所有手柄。

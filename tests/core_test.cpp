@@ -5,6 +5,7 @@
 #include <QTest>
 
 #include "agentframe.h"
+#include "gamepads.h"
 #include "hostcheck.h"
 #include "qemuargs.h"
 #include "vmsettings.h"
@@ -212,6 +213,27 @@ private slots:
         f.kvmHasLbt = false;
         f.gpus.clear();
         QVERIFY(canRun(checkHost(f)));
+    }
+
+    void gamepads() {
+        // An Xbox pad: A B X Y ... and sticks; a joystick: trigger and two axes
+        QVERIFY(isGamepad({0x130, 0x131, 0x133, 0x134, 0x13b}, {0, 1, 2, 3, 4, 5, 16, 17}));
+        QVERIFY(isGamepad({0x120, 0x121}, {0, 1}));
+        QVERIFY(!isGamepad({0x120}, {0}));
+        // Keyboards, mice and the touch pad of a DualSense
+        QVERIFY(!isGamepad({30, 31, 57}, {}));
+        QVERIFY(!isGamepad({0x110, 0x111}, {}));
+        QVERIFY(!isGamepad({0x110, 0x130, 0x14a, 0x145}, {0, 1, 0x35, 0x36}));
+        GamepadInfo i;
+        i.name = QStringLiteral("Pad");
+        i.vendor = 0x45e;
+        i.keys = {0x130};
+        i.axes = {{0, 5, -32768, 32767, 16, 128, 0}};
+        const QJsonObject o = i.toJson(3);
+        QCOMPARE(o["pad"].toInt(), 3);
+        QCOMPARE(o["vendor"].toInt(), 0x45e);
+        QCOMPARE(o["axes"].toArray()[0].toArray().size(), 7);
+        QCOMPARE(o["axes"].toArray()[0].toArray()[2].toInt(), -32768);
     }
 };
 

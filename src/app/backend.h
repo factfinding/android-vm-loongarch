@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QJSEngine>
+#include <QSet>
 #include <QObject>
 #include <QQmlEngine>
 #include <QTimer>
@@ -11,6 +12,7 @@
 
 #include "appsmodel.h"
 #include "displayclient.h"
+#include "gamepads.h"
 #include "hostcheck.h"
 #include "imagestore.h"
 #include "vmcontroller.h"
@@ -179,6 +181,7 @@ private:
     void setInstall(bool installing, double progress, const QString& text);
     void launchPending();
     void saveKeyMappings();
+    void addGamepad(int id);
 
     static Backend* instance_;
 
@@ -196,6 +199,9 @@ private:
     QString foreground_, foregroundPackage_;
     QJsonObject keyMappings_;  // package -> mapping
     bool keyHints_ = true;
+    Gamepads gamepads_;
+    QSet<int> gamepadsInAndroid_;
+    bool toldNoGamepads_ = false;  // the image is too old
     int screenRotation_ = 0;
     QString pendingApp_;
     QString clipboardText_;  // what both sides have

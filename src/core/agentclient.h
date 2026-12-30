@@ -36,6 +36,8 @@ public:
     const QJsonObject& info() const { return info_; }
 
     void call(const QString& method, const QJsonObject& params = {}, Reply reply = {}, int timeoutMs = 10000);
+    // A request without an answer, for what comes often, as the input of a gamepad
+    void notify(const QString& method, const QJsonObject& params);
     // Sends a file, then calls the method with its stream number added to params.
     void sendFile(const QString& file, const QString& method, const QJsonObject& params, Progress progress,
                   Reply reply, int timeoutMs = 300000);

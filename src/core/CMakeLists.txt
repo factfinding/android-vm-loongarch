@@ -2,6 +2,7 @@ qt_add_library(avmcore STATIC
     agentclient.cpp agentclient.h
     agentframe.cpp agentframe.h
     appinfo.h
+    gamepads.cpp gamepads.h
     hostcheck.cpp hostcheck.h
     imagestore.cpp imagestore.h
     paths.cpp paths.h

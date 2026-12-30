@@ -109,6 +109,21 @@ Backend::Backend(const Paths& paths, QObject* parent)
 
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &Backend::shareClipboard);
 
+    // Gamepads go to Android as they come, and their input with them.
+    connect(&gamepads_, &Gamepads::added, this, [this](int id) {
+        if (vm_.agent().isOnline()) addGamepad(id);
+    });
+    connect(&gamepads_, &Gamepads::input, this, [this](int id, const QList<int>& events) {
+        if (!gamepadsInAndroid_.contains(id)) return;
+        QJsonArray a;
+        for (int v : events) a << v;
+        vm_.agent().notify(QStringLiteral("gamepad.input"), {{"pad", id}, {"events", a}});
+    });
+    connect(&gamepads_, &Gamepads::removed, this, [this](int id) {
+        if (gamepadsInAndroid_.remove(id)) vm_.agent().call(QStringLiteral("gamepad.remove"), {{"pad", id}});
+    });
+    gamepads_.start();
+
     // A virtual machine from an earlier start of the program. The settings that it has are not known; those in
     // the file are the best guess.
     vm_.attach();
@@ -315,6 +330,8 @@ void Backend::onOnline() {
     }
     clipboardText_.clear();
     shareClipboard();
+    gamepadsInAndroid_.clear();
+    for (int id : gamepads_.ids()) addGamepad(id);
     launchPending();
     nextTransfer();
 }
@@ -365,6 +382,25 @@ void Backend::saveKeyMappings() {
     const QJsonObject o{{"hints", keyHints_}, {"apps", keyMappings_}};
     if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(o).toJson()) < 0 || !f.commit())
         emit message(QStringLiteral("按键映射没有存好：") + f.errorString(), true);
+}
+
+void Backend::addGamepad(int id) {
+    const GamepadInfo* info = gamepads_.info(id);
+    if (!info) return;
+    const QString name = info->name;
+    vm_.agent().call(QStringLiteral("gamepad.add"), info->toJson(id), [this, id, name](const QJsonValue&, const QString& error) {
+        if (error.isEmpty()) {
+            // It may have gone meanwhile.
+            if (gamepads_.info(id)) {
+                gamepadsInAndroid_.insert(id);
+                emit message(QStringLiteral("手柄已连接：") + name, false);
+            } else {
+                vm_.agent().call(QStringLiteral("gamepad.remove"), {{"pad", id}});
+            }
+        } else if (!std::exchange(toldNoGamepads_, true)) {
+            emit message(QStringLiteral("安卓没有接上手柄：") + error, true);
+        }
+    });
 }
 
 void Backend::setScreenRotation(int rotation) {

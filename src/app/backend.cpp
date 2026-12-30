@@ -85,11 +85,17 @@ Backend::Backend(const Paths& paths, QObject* parent)
     });
 
     connect(&images_, &ImageStore::manifestReady, this, [this](const ImageManifest& m) {
-        if (m.version == images_.currentVersion()) {
+        updater_.offer(m.program);
+        const bool quiet = std::exchange(quietCheck_, false);
+        const QString current = images_.currentVersion();
+        // Without an image the setup page asks the user first.
+        if (quiet && (current.isEmpty() || compareVersions(m.version, current) <= 0)) return;
+        if (m.version == current) {
             setInstall(false, 1, {});
             emit message(QStringLiteral("安卓 %1 已经是最新的").arg(m.version), false);
             return;
         }
+        imageBefore_ = current;
         setInstall(true, 0, QStringLiteral("正在下载安卓 %1（%2）").arg(m.version, gigabytes(m.totalSize())));
         images_.install(m);
     });
@@ -100,14 +106,32 @@ Backend::Backend(const Paths& paths, QObject* parent)
     connect(&images_, &ImageStore::installed, this, [this](const QString& version) {
         setInstall(false, 1, {});
         emit imageChanged();
-        emit message(QStringLiteral("安卓 %1 已经装好").arg(version), false);
+        // Older versions go; the one before stays, to go back to by hand.
+        for (const QString& v : images_.versions()) {
+            if (v != version && v != imageBefore_) images_.remove(v);
+        }
+        emit message(isActive() ? QStringLiteral("新的安卓 %1 已经下载好，下次启动安卓时使用").arg(version)
+                                : QStringLiteral("安卓 %1 已经装好").arg(version),
+                     false);
     });
     connect(&images_, &ImageStore::failed, this, [this](const QString& e) {
+        // A check by itself, for instance without the internet, says nothing.
+        if (std::exchange(quietCheck_, false)) return;
         setInstall(false, 0, {});
         emit message(e, true);
     });
 
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &Backend::shareClipboard);
+
+    // Updates of the program and of Android, a moment after the start
+    if (QFile f(paths.data + QStringLiteral("/program.json")); f.open(QIODevice::ReadOnly))
+        autoUpdate_ = QJsonDocument::fromJson(f.readAll()).object()["autoUpdate"].toBool(true);
+    connect(&updater_, &AppUpdater::changed, this, &Backend::updateChanged);
+    QTimer::singleShot(5000, this, [this] {
+        if (!autoUpdate_ || !canDownload() || installing_ || images_.isBusy()) return;
+        quietCheck_ = true;
+        images_.fetchManifest(QUrl(qEnvironmentVariable("AVM_MANIFEST_URL", QString::fromLatin1(kManifestUrl))));
+    });
 
     // Gamepads go to Android as they come, and their input with them.
     connect(&gamepads_, &Gamepads::added, this, [this](int id) {
@@ -217,6 +241,31 @@ void Backend::download() {
     if (installing_ || !canDownload()) return;
     setInstall(true, 0, QStringLiteral("正在查询最新版本"));
     images_.fetchManifest(QUrl(qEnvironmentVariable("AVM_MANIFEST_URL", QString::fromLatin1(kManifestUrl))));
+}
+
+void Backend::setAutoUpdate(bool on) {
+    if (on == autoUpdate_) return;
+    autoUpdate_ = on;
+    QSaveFile f(vm_.paths().data + QStringLiteral("/program.json"));
+    if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(QJsonObject{{"autoUpdate", on}}).toJson()) < 0 ||
+        !f.commit())
+        emit message(f.errorString(), true);
+    emit updateChanged();
+}
+
+void Backend::restartForUpdate() {
+    if (isActive()) {
+        emit message(QStringLiteral("先关闭安卓，再重启程序"), true);
+        return;
+    }
+    if (QProcess::startDetached(QCoreApplication::applicationFilePath(), {QStringLiteral("--restart")}))
+        QCoreApplication::quit();
+    else
+        emit message(QStringLiteral("程序没有重新启动"), true);
+}
+
+void Backend::tellLater(const QString& text) {
+    QTimer::singleShot(1000, this, [this, text] { emit message(text, true); });
 }
 
 void Backend::installDirectory(const QUrl& directory) {

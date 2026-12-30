@@ -8,6 +8,7 @@
 #include <QNetworkReply>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSysInfo>
 #include <QThreadPool>
 #include <algorithm>
 
@@ -60,7 +61,33 @@ std::optional<ImageManifest> ImageManifest::parse(const QByteArray& json, const 
             return bad(QString::fromLatin1(name));
         m.files.append(f);
     }
+    // Older programs do not know it, and the format stays.
+    const QJsonObject program = o["program"].toObject();
+    for (const QJsonValue& v : program["packages"].toArray()) {
+        if (v["arch"].toString() != QSysInfo::currentCpuArchitecture()) continue;
+        Program p;
+        p.version = program["version"].toString();
+        p.url = base.resolved(QUrl(v["url"].toString()));
+        p.size = v["size"].toInteger();
+        p.sha256 = v["sha256"].toString().toLatin1().toLower();
+        if (isVersion(p.version) && p.url.isValid() && p.size > 0 && p.sha256.size() == 64) m.program = p;
+    }
     return m;
+}
+
+int compareVersions(const QString& a, const QString& b) {
+    const QStringList x = a.split(u'.'), y = b.split(u'.');
+    for (qsizetype i = 0; i < qMax(x.size(), y.size()); i++) {
+        const QString p = x.value(i), q = y.value(i);
+        bool pn, qn;
+        const qlonglong pv = p.toLongLong(&pn), qv = q.toLongLong(&qn);
+        if (pn && qn) {
+            if (pv != qv) return pv < qv ? -1 : 1;
+        } else if (const int c = p.compare(q); c != 0) {
+            return c < 0 ? -1 : 1;
+        }
+    }
+    return 0;
 }
 
 ImageStore::ImageStore(const QString& directory, QObject* parent) : QObject(parent), directory_(directory) {

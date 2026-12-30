@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include "agentframe.h"
+#include "appupdater.h"
 #include "gamepads.h"
 #include "hostcheck.h"
+#include "paths.h"
 #include "qemuargs.h"
 #include "vmsettings.h"
 
@@ -234,6 +237,86 @@ private slots:
         QCOMPARE(o["vendor"].toInt(), 0x45e);
         QCOMPARE(o["axes"].toArray()[0].toArray().size(), 7);
         QCOMPARE(o["axes"].toArray()[0].toArray()[2].toInt(), -32768);
+    }
+
+    void versions() {
+        QVERIFY(compareVersions("0.2.0", "0.1.1") > 0);
+        QVERIFY(compareVersions("0.10.0", "0.9.9") > 0);
+        QVERIFY(compareVersions("20261230", "20261220.2") > 0);
+        QVERIFY(compareVersions("20261220.2", "20261220.10") < 0);
+        QCOMPARE(compareVersions("1.2.3", "1.2.3"), 0);
+    }
+
+    void manifestProgram() {
+        const QByteArray sha(64, 'a');
+        QString files;
+        for (const char* n : ImageManifest::kFiles)
+            files += QStringLiteral(R"({"name":"%1","url":"%1","size":1,"sha256":"%2"},)").arg(n, sha);
+        files.chop(1);
+        const QString json = QStringLiteral(R"({"format":1,"version":"20261230","files":[%1],
+            "program":{"version":"0.2.0","packages":[{"arch":"%2","url":"p.tar.xz","size":5,"sha256":"%3"},
+            {"arch":"other","url":"q","size":5,"sha256":"%3"}]}})").arg(files, QSysInfo::currentCpuArchitecture(), sha);
+        QString error;
+        const auto m = ImageManifest::parse(json.toUtf8(), QUrl("https://example.org/a/manifest.json"), &error);
+        QVERIFY2(m, qPrintable(error));
+        QCOMPARE(m->program.version, QStringLiteral("0.2.0"));
+        QCOMPARE(m->program.url, QUrl("https://example.org/a/p.tar.xz"));
+        QCOMPARE(m->program.size, 5);
+        // Without it, as from older manifests
+        const auto old = ImageManifest::parse(QStringLiteral(R"({"format":1,"version":"1","files":[%1]})").arg(files).toUtf8(), {}, &error);
+        QVERIFY(old && old->program.version.isEmpty());
+    }
+
+    // P/bin/avm as a shell script: it says it started, or it fails.
+    static void program(const QString& dir, const QString& version, bool works, const QString& data) {
+        QDir().mkpath(dir + "/bin");
+        QFile f(dir + "/bin/avm");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(works ? QStringLiteral("#!/bin/sh\necho %1 > %2/updates/started\n").arg(version, data).toUtf8()
+                      : QByteArray("#!/bin/sh\nexit 1\n"));
+        f.close();
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        QFile v(dir + "/version");
+        QVERIFY(v.open(QIODevice::WriteOnly));
+        v.write(version.toUtf8());
+    }
+    static QString version(const QString& dir) {
+        QFile v(dir + "/version");
+        return v.open(QIODevice::ReadOnly) ? QString::fromUtf8(v.readAll()) : QString();
+    }
+
+    void replaceProgram() {
+        QTemporaryDir t;
+        const Paths p{t.path() + "/android-vm", t.path() + "/data", t.path() + "/run"};
+        QVERIFY(p.create());
+        program(p.program, "old", true, p.data);
+        QString failure;
+        QVERIFY(!AppUpdater::applyStaged(p, {}, &failure));  // nothing waits
+        program(p.program + ".new", "new", true, p.data);
+        QVERIFY(AppUpdater::staged(p).isEmpty());  // not unpacked by the updater
+        QFile m(p.program + ".new/.avm-update");
+        QVERIFY(m.open(QIODevice::WriteOnly));
+        m.write("0.9.0");
+        m.close();
+        QCOMPARE(AppUpdater::staged(p), QStringLiteral("0.9.0"));
+        QVERIFY(AppUpdater::applyStaged(p, {}, &failure));
+        QCOMPARE(version(p.program), QStringLiteral("new"));
+        QCOMPARE(version(p.program + ".old"), QStringLiteral("old"));
+        QVERIFY(!QFile::exists(p.program + ".new"));
+
+        // A new version that does not start: the old one comes back, and it is not tried again.
+        program(p.program + ".new", "broken", false, p.data);
+        QVERIFY(m.open(QIODevice::WriteOnly));
+        m.write("0.9.1");
+        m.close();
+        QVERIFY(!AppUpdater::applyStaged(p, {}, &failure));
+        QVERIFY(failure.contains("0.9.1"));
+        QCOMPARE(version(p.program), QStringLiteral("new"));
+        AppUpdater u(p);
+        u.offer({"0.9.1", QUrl("https://example.org/x"), 5, QByteArray(64, 'a')});
+        QCOMPARE(u.state(), AppUpdater::State::Idle);
+        u.offer({"0.0.1", QUrl("https://example.org/x"), 5, QByteArray(64, 'a')});  // older than this one
+        QCOMPARE(u.state(), AppUpdater::State::Idle);
     }
 };
 

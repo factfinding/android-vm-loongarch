@@ -27,6 +27,12 @@ SingleInstance::SingleInstance(const QString& socket, QObject* parent) : QObject
     });
 }
 
+bool SingleInstance::othersRunning() const {
+    QLocalSocket s;
+    s.connectToServer(socket_);
+    return s.waitForConnected(500);
+}
+
 bool SingleInstance::claim(const QStringList& arguments) {
     // Relative file names mean something else in the other one.
     QStringList list = arguments;

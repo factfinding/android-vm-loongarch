@@ -10,7 +10,9 @@
 #include <QVariant>
 #include <QtQml/qqmlregistration.h>
 
+#include "appinfo.h"
 #include "appsmodel.h"
+#include "appupdater.h"
 #include "displayclient.h"
 #include "gamepads.h"
 #include "hostcheck.h"
@@ -65,8 +67,18 @@ class Backend : public QObject {
     Q_PROPERTY(QString dataDirectory READ dataDirectory CONSTANT)
     Q_PROPERTY(QString transferText READ transferText NOTIFY transferChanged)
     Q_PROPERTY(double transferProgress READ transferProgress NOTIFY transferChanged)
+    // A new version of the program, see AppUpdater::State
+    Q_PROPERTY(int updateState READ updateState NOTIFY updateChanged)
+    Q_PROPERTY(QString updateVersion READ updateVersion NOTIFY updateChanged)
+    Q_PROPERTY(double updateProgress READ updateProgress NOTIFY updateChanged)
+    Q_PROPERTY(QString updateError READ updateError NOTIFY updateChanged)
+    Q_PROPERTY(QString releasesUrl READ releasesUrl CONSTANT)
+    // New versions of the program and of Android are downloaded by themselves.
+    Q_PROPERTY(bool autoUpdate READ autoUpdate WRITE setAutoUpdate NOTIFY updateChanged)
 
 public:
+    enum UpdateState { UpdateIdle, UpdateDownloading, UpdateReady, UpdateManual, UpdateFailed };
+    Q_ENUM(UpdateState)
     enum Phase {
         Off,
         Starting,  // QEMU
@@ -110,6 +122,15 @@ public:
     QString transferText() const;
     double transferProgress() const { return transferProgress_; }
     VmController& vm() { return vm_; }
+    int updateState() const { return int(updater_.state()); }
+    QString updateVersion() const { return updater_.version(); }
+    double updateProgress() const { return updater_.progress(); }
+    QString updateError() const { return updater_.error(); }
+    QString releasesUrl() const { return QString::fromLatin1(kReleasesUrl); }
+    bool autoUpdate() const { return autoUpdate_; }
+    void setAutoUpdate(bool on);
+    // Shows it once the window is there.
+    void tellLater(const QString& text);
 
     Q_INVOKABLE void recheck();
     Q_INVOKABLE void grantKvm();
@@ -117,6 +138,8 @@ public:
     Q_INVOKABLE void download();
     Q_INVOKABLE void installDirectory(const QUrl& directory);
     Q_INVOKABLE void cancelInstall();
+    // The new version of the program is ready: the program ends and starts again.
+    Q_INVOKABLE void restartForUpdate();
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
@@ -157,6 +180,7 @@ signals:
     void settingsChanged();
     void restartNeededChanged();
     void transferChanged();
+    void updateChanged();
 
     void message(const QString& text, bool error);
     // Android cannot shut down by itself; the user can end it the hard way.
@@ -186,6 +210,10 @@ private:
     static Backend* instance_;
 
     VmController vm_;
+    AppUpdater updater_{vm_.paths()};
+    bool autoUpdate_ = true;
+    bool quietCheck_ = false;  // the check at the start: nothing to say when nothing is new
+    QString imageBefore_;
     DisplayClient display_;
     ImageStore images_;
     AppsModel apps_;

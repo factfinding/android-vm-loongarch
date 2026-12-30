@@ -26,6 +26,66 @@ Flickable {
         width: page.width - 48
         spacing: 16
 
+        // A new version of the program
+        Card {
+            visible: Backend.updateState !== Backend.UpdateIdle && !(Backend.updateState === Backend.UpdateFailed && !Backend.autoUpdate)
+
+            RowLayout {
+                spacing: 12
+
+                Icon {
+                    name: Backend.updateState === Backend.UpdateFailed ? "warning" : "down"
+                    color: Backend.updateState === Backend.UpdateFailed ? Theme.warning : Theme.accent
+                    Layout.alignment: Qt.AlignTop
+                }
+                ColumnLayout {
+                    spacing: 6
+                    Layout.fillWidth: true
+
+                    Text {
+                        text: [
+                            "",
+                            "正在下载新版本 %1".arg(Backend.updateVersion),
+                            "新版本 %1 已经下载好".arg(Backend.updateVersion),
+                            "有新版本 %1".arg(Backend.updateVersion),
+                            "新版本 %1 没有下载成功".arg(Backend.updateVersion)
+                        ][Backend.updateState]
+                        color: Theme.text
+                        font.pixelSize: Theme.large
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        text: Backend.updateState === Backend.UpdateDownloading ? "下载好后重启程序就能用上，安卓里的数据不变"
+                            : Backend.updateState === Backend.UpdateReady ? (Backend.active ? "关闭安卓后重启程序就能用上；也可以等下次打开程序" : "重启程序就能用上，安卓里的数据不变")
+                            : Backend.updateState === Backend.UpdateManual ? "程序所在的文件夹不能修改，请到发布页下载新版本，解压后替换旧的"
+                            : Backend.updateError + "。下次打开程序时会再试"
+                        color: Theme.faint
+                        font.pixelSize: Theme.normal
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                    Progress {
+                        visible: Backend.updateState === Backend.UpdateDownloading
+                        value: Backend.updateProgress
+                        Layout.fillWidth: true
+                    }
+                }
+                AppButton {
+                    visible: Backend.updateState === Backend.UpdateReady
+                    enabled: !Backend.active
+                    primary: true
+                    text: "重启程序"
+                    iconName: "restart"
+                    onClicked: Backend.restartForUpdate()
+                }
+                AppButton {
+                    visible: Backend.updateState === Backend.UpdateManual
+                    text: "打开发布页"
+                    onClicked: Qt.openUrlExternally(Backend.releasesUrl)
+                }
+            }
+        }
+
         Card {
             RowLayout {
                 Layout.topMargin: 8

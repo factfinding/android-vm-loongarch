@@ -22,8 +22,9 @@ TESTS = ('android_drive',)
 def main(bundle, out):
     with open(ROOT + '/CMakeLists.txt') as f:
         version = re.search(r'^project\(.* VERSION ([\d.]+)', f.read(), re.M).group(1)
-    top = f'{NAME}-{version}'
-    path = f'{out}/{top}-{os.uname().machine}.tar'
+    # Unpacked without the version: the program replaces itself there with new versions.
+    top = NAME
+    path = f'{out}/{NAME}-{version}-{os.uname().machine}.tar'
     mtime = int(os.environ.get('SOURCE_DATE_EPOCH', time.time()))
     os.makedirs(out, exist_ok=True)
     with tarfile.open(path, 'w', format=tarfile.PAX_FORMAT) as tar:

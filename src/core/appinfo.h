@@ -13,5 +13,7 @@ inline constexpr char kAppName[] = "安卓虚拟机";
 // can be installed.
 inline constexpr char kManifestUrl[] =
     "https://github.com/factfinding/waydroid-loongarch64-builds/releases/download/android-vm/manifest.json";
+// Where the user downloads the program by hand
+inline constexpr char kReleasesUrl[] = "https://github.com/factfinding/android-vm-loongarch/releases";
 
 }  // namespace avm

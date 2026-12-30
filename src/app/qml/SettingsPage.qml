@@ -227,6 +227,18 @@ Item {
                     }
                 }
                 Card {
+                    title: "更新"
+
+                    SettingRow {
+                        title: "自动下载更新"
+                        detail: "程序 " + Backend.appVersion + "。打开程序时检查新版本，在后台下载：新程序在重启程序后生效，新的安卓在下次启动安卓时生效"
+                        Toggle {
+                            value: Backend.autoUpdate
+                            onChosen: v => Backend.autoUpdate = v
+                        }
+                    }
+                }
+                Card {
                     title: "高级"
 
                     SettingRow {

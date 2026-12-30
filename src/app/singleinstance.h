@@ -17,6 +17,8 @@ public:
 
     // False: another one is running and has taken the arguments.
     bool claim(const QStringList& arguments);
+    // Another one is running.
+    bool othersRunning() const;
 
 signals:
     void arguments(const QStringList& arguments);

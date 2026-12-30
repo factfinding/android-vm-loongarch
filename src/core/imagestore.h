@@ -29,6 +29,13 @@ struct ImageManifest {
     QString version;
     QString notes;
     QList<File> files;
+    // The newest program for this computer's processor; no version when the manifest has none
+    struct Program {
+        QString version;
+        QUrl url;
+        qint64 size = 0;
+        QByteArray sha256;
+    } program;
 
     static constexpr const char* kFiles[] = {"vmlinux.efi", "ramdisk.img", "system.img", "vendor.img"};
 
@@ -36,6 +43,10 @@ struct ImageManifest {
     // base: where the manifest came from; addresses in it may be relative.
     static std::optional<ImageManifest> parse(const QByteArray& json, const QUrl& base, QString* error);
 };
+
+// Below 0, 0 or above 0. Numbers between the dots count as numbers: 0.10 is newer than 0.9, 20261230 than
+// 20261220.2.
+int compareVersions(const QString& a, const QString& b);
 
 // Android images in <data>/images/<version>. The file "current" there names the one in use.
 class ImageStore : public QObject {

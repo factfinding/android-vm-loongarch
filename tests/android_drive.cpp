@@ -162,6 +162,52 @@ public:
                     .arg(view_->screenSize().width()).arg(view_->screenSize().height())
                     .arg(backend_.display()->frame().dmabuf ? "dmabuf" : "pixels")
                     .arg(android_->width()).arg(android_->height()).arg(view_->renderError());
+        } else if (a[0] == "page") {  // of the home window, by its number
+            home_->setProperty("page", int(number(1)));
+        } else if (a[0] == "screen") {  // Android's screen: on, or off
+            r = backend_.isScreenOn() ? "on" : "off";
+        } else if (a[0] == "wake") {
+            backend_.wake();
+        } else if (a[0] == "tr") {  // the translation: tr status | tr apps | tr do WORDS | tr cache PKG | tr set PKG NAME [VALUE]
+            Translation* tr = backend_.translation();
+            const auto wait = [&] { QTest::qWaitFor([&] { return !tr->isBusy(); }, 120000); };
+            if (a.value(1) == "status") {
+                tr->refresh();
+                QTest::qWait(300);
+                QTest::qWaitFor([&] { return tr->isLoaded(); }, 30000);
+                QTest::qWait(1500);
+                QVariantMap st = tr->state();
+                st["error"] = tr->error();
+                st["unsupported"] = tr->isUnsupported();
+                st["art"] = tr->artState();
+                r = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(st)).toJson(QJsonDocument::Compact));
+            } else if (a.value(1) == "apps") {
+                QJsonArray list;
+                for (const QVariantMap& row : tr->apps()->rows()) {
+                    QVariantMap v = row;
+                    v.remove("iconSource");
+                    list.append(QJsonObject::fromVariantMap(v));
+                }
+                r = QString::fromUtf8(QJsonDocument(list).toJson(QJsonDocument::Compact));
+            } else if (a.value(1) == "do") {
+                tr->command(a.mid(2));
+                QTest::qWait(50);
+                wait();
+            } else if (a.value(1) == "art") {
+                tr->compileApps();
+                QTest::qWait(50);
+                wait();
+                r = tr->artState();
+            } else if (a.value(1) == "cache") {
+                tr->clearCache(a.value(2));
+                QTest::qWait(50);
+                wait();
+            } else if (a.value(1) == "set") {
+                tr->setOption(a.value(2), a.value(3), a.value(4));
+                QTest::qWait(500);
+            } else {
+                r = "unknown command";
+            }
         } else if (a[0] == "leave") {  // the machine goes on
             QCoreApplication::exit(0);
         } else {

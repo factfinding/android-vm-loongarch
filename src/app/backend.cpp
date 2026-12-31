@@ -31,7 +31,11 @@ QString gigabytes(qint64 bytes) {
 Backend* Backend::instance_ = nullptr;
 
 Backend::Backend(const Paths& paths, QObject* parent)
-    : QObject(parent), vm_(paths), images_(paths.images()), apps_(&vm_.agent(), paths.vm()) {
+    : QObject(parent),
+      vm_(paths),
+      images_(paths.images()),
+      apps_(&vm_.agent(), paths.vm()),
+      translation_(&vm_.agent(), &apps_, paths.translationFile()) {
     instance_ = this;
     facts_ = readHostFacts(paths.data);
     checks_ = checkHost(facts_);
@@ -61,6 +65,7 @@ Backend::Backend(const Paths& paths, QObject* parent)
     });
     connect(&vm_.agent(), &AgentClient::onlineChanged, this, &Backend::onOnline);
     connect(&vm_.agent(), &AgentClient::event, this, &Backend::onEvent);
+    connect(&translation_, &Translation::message, this, &Backend::message);
     connect(&display_, &DisplayClient::opened, this, [this] { displayAttempts_ = 0; });
     connect(&display_, &DisplayClient::frameChanged, this, [this] {
         if (!screenReady_) updateScreenReady();
@@ -375,8 +380,13 @@ void Backend::onOnline() {
     emit phaseChanged();
     if (!vm_.agent().isOnline()) {
         setScreenRotation(0);
+        setScreenOn(true);
+        translation_.reset();
         return;
     }
+    // Older images do not say.
+    setScreenOn(vm_.agent().info()["screenOn"].toBool(true));
+    translation_.sendOptions();
     clipboardText_.clear();
     shareClipboard();
     gamepadsInAndroid_.clear();
@@ -400,6 +410,8 @@ void Backend::onEvent(const QString& name, const QJsonObject& params) {
         if (other) emit keyMappingChanged();
     } else if (name == QStringLiteral("rotation")) {
         setScreenRotation(params["rotation"].toInt());
+    } else if (name == QStringLiteral("screen")) {
+        setScreenOn(params["on"].toBool(true));
     }
 }
 
@@ -450,6 +462,16 @@ void Backend::addGamepad(int id) {
             emit message(QStringLiteral("安卓没有接上手柄：") + error, true);
         }
     });
+}
+
+void Backend::setScreenOn(bool on) {
+    if (on == screenOn_) return;
+    screenOn_ = on;
+    emit screenOnChanged();
+}
+
+void Backend::wake() {
+    if (vm_.agent().isOnline()) vm_.agent().call(QStringLiteral("key"), {{"key", "wakeup"}});
 }
 
 void Backend::setScreenRotation(int rotation) {

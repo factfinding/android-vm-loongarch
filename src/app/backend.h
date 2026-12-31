@@ -17,6 +17,7 @@
 #include "gamepads.h"
 #include "hostcheck.h"
 #include "imagestore.h"
+#include "translation.h"
 #include "vmcontroller.h"
 #include "vmview.h"
 
@@ -53,6 +54,9 @@ class Backend : public QObject {
     Q_PROPERTY(int screenRotation READ screenRotation NOTIFY screenRotationChanged)
     Q_PROPERTY(avm::DisplayClient* display READ display CONSTANT)
     Q_PROPERTY(avm::AppsModel* apps READ apps CONSTANT)
+    Q_PROPERTY(avm::Translation* translation READ translation CONSTANT)
+    // Android's screen is on; when it is off, a click or a key turns it on.
+    Q_PROPERTY(bool screenOn READ isScreenOn NOTIFY screenOnChanged)
     Q_PROPERTY(QVariantList checks READ checks NOTIFY checksChanged)
     Q_PROPERTY(bool canRun READ canRun NOTIFY checksChanged)
     Q_PROPERTY(QString imageVersion READ imageVersion NOTIFY imageChanged)
@@ -107,6 +111,8 @@ public:
     int screenRotation() const { return screenRotation_; }
     DisplayClient* display() { return &display_; }
     AppsModel* apps() { return &apps_; }
+    Translation* translation() { return &translation_; }
+    bool isScreenOn() const { return screenOn_; }
     QVariantList checks() const;
     bool canRun() const { return avm::canRun(checks_); }
     QString imageVersion() const { return images_.currentVersion(); }
@@ -159,6 +165,8 @@ public:
     // back, home, recents, volume_up, volume_down, power
     Q_INVOKABLE void key(const QString& name);
     Q_INVOKABLE void rotate();
+    // Turns Android's screen on.
+    Q_INVOKABLE void wake();
     Q_INVOKABLE void screenshot(avm::VmView* view);
     // The window with Android has the keyboard now: take the text of the clipboard along.
     Q_INVOKABLE void shareClipboard();
@@ -174,6 +182,7 @@ signals:
     void foregroundChanged();
     void keyMappingChanged();
     void screenRotationChanged();
+    void screenOnChanged();
     void checksChanged();
     void imageChanged();
     void installChanged();
@@ -206,6 +215,7 @@ private:
     void launchPending();
     void saveKeyMappings();
     void addGamepad(int id);
+    void setScreenOn(bool on);
 
     static Backend* instance_;
 
@@ -217,6 +227,8 @@ private:
     DisplayClient display_;
     ImageStore images_;
     AppsModel apps_;
+    Translation translation_;
+    bool screenOn_ = true;
     HostFacts facts_;
     QList<CheckResult> checks_;
     VmSettings settings_, running_;

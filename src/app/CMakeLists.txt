@@ -16,6 +16,7 @@ qt_add_qml_module(avmui
     SOURCES
         appsmodel.cpp appsmodel.h
         backend.cpp backend.h
+        translation.cpp translation.h
         iconprovider.cpp iconprovider.h
         singleinstance.cpp singleinstance.h
         ui.cpp ui.h

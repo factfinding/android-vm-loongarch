@@ -166,6 +166,34 @@ AppWindow {
         }
     }
 
+    // Android's screen has gone dark: a click or a key turns it on.
+    MouseArea {
+        id: dark
+
+        objectName: "wake"
+        anchors.fill: view
+        visible: !Backend.screenOn && Backend.screenReady && !editor.visible
+        acceptedButtons: Qt.AllButtons
+        onVisibleChanged: visible ? forceActiveFocus() : view.forceActiveFocus()
+        onPressed: Backend.wake()
+        onWheel: Backend.wake()
+        Keys.onPressed: event => {
+            Backend.wake()
+            event.accepted = true
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            color: "black"
+        }
+        Text {
+            anchors.centerIn: parent
+            text: "安卓的屏幕已熄灭，点一下或按任意键叫醒"
+            color: Theme.barText
+            font.pixelSize: Theme.normal
+        }
+    }
+
     // While there is no picture of Android
     Rectangle {
         anchors.fill: view

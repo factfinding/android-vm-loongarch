@@ -59,6 +59,7 @@ AppWindow {
                         model: [
                             { text: "首页", icon: "home" },
                             { text: "应用", icon: "apps" },
+                            { text: "翻译", icon: "chip" },
                             { text: "设置", icon: "settings" }
                         ]
 
@@ -137,7 +138,7 @@ AppWindow {
                 HomePage {
                     onOpenAndroid: w.openAndroid()
                     onOpenApps: w.page = 1
-                    onOpenSettings: w.page = 2
+                    onOpenSettings: w.page = 3
                 }
                 AppsPage {
                     onAskUninstall: (packageName, label) => w.confirm.ask({
@@ -146,6 +147,16 @@ AppWindow {
                         yes: "卸载",
                         dangerous: true,
                         onYes: () => Backend.uninstall(packageName)
+                    })
+                }
+                TranslationPage {
+                    shown: w.page === 2
+                    onAskClear: (title, text, yes, action) => w.confirm.ask({
+                        title: title,
+                        text: text,
+                        yes: yes,
+                        dangerous: true,
+                        onYes: action
                     })
                 }
                 SettingsPage {

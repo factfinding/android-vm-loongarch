@@ -30,13 +30,18 @@
 | `file.begin` | `name`, `size` | `{"stream": 3}`；之后发类型 2 的帧 |
 | `file.cancel` | `stream` | |
 | `file.save` | `stream` | 存到“下载”目录 |
-| `key` | `key`: `back`、`home`、`recents`、`volume_up`、`volume_down`、`power` | |
+| `key` | `key`: `back`、`home`、`recents`、`volume_up`、`volume_down`、`power`、`wakeup`（只点亮屏幕） | |
 | `rotate` | | 横竖屏切换 |
 | `clipboard.set` | `text` | |
 | `power` | `action`: `shutdown`、`reboot` | |
 | `gamepad.add` | `pad`（程序给的编号）、`name`、`bus`、`vendor`、`product`、`version`、`keys`（按键的 Linux 编号）、`axes`（每个轴 `[编号, 当前值, 最小, 最大, fuzz, flat, resolution]`） | 安卓用 uinput 建一个同样的设备 |
 | `gamepad.input` | `pad`、`events`：`[类型, 编号, 值, ...]`，只有 `EV_KEY` 和 `EV_ABS`，最后由安卓补上 `SYN_REPORT` | 不带 `id`，没有回答 |
 | `gamepad.remove` | `pad` | |
+| `translation.status` | `packages`：要知道缓存大小的应用 | `{"aot": berberis_aot ctl status 的 "aot", "aotError": 没有状态时的原因, "cache": {应用: 缓存字节数}, "dexopt": ART 编译的状态，"" 表示还没开始过，或 "start"、"running"、"done"}`；缓存是应用的 cache 和 code_cache，翻译器的 JIT 缓存在后者里 |
+| `translation.control` | `words`：`berberis_aot ctl` 的参数，只接受 `status`、`mode all\|selected`、`pause`、`resume`、`workers 1-4`、`system on\|off`、`app 应用 on\|off\|default`、`rebuild 应用\|system`、`clear system`、`clear 应用 aot`（JIT 缓存要 root 才能删，见 `translation.clearCache`） | 它的 JSON 回答 |
+| `translation.clearCache` | `package` | 先停止应用，再清空它的 cache 和 code_cache |
+| `translation.dexopt` | | 让 ART 现在编译应用的 Java 代码（`cmd package art dexopt-packages -r bg-dexopt`，和熄屏空闲时安卓自己做的一样）；已经在编译时什么也不做 |
+| `translation.properties` | `properties`：`{"berberis.fz_ignore.应用": "1"}` 这样的，名字是 `fz_ignore`、`fast_nan`、`fast_estimate` 加小写的应用名，值是 `""`（跟随全局）、`"0"` 或 `"1"` | 安卓结束后就忘了，程序每次连上时再发 |
 
 | 事件 | 参数 |
 |---|---|
@@ -46,6 +51,7 @@
 | `apps.changed` | |
 | `foreground` | `package`, `label`；在桌面时 `label` 是空的 |
 | `rotation` | `rotation`：安卓画的内容在画面里顺时针转了几个 90 度，程序把它转回来 |
+| `screen` | `on`：屏幕亮了还是熄了；`hello` 里的 `screenOn` 是开始时的样子 |
 
 密码管理器之类标成敏感的剪贴板内容不发给主机。不认识的方法回答错误，所以新的程序可以用旧的镜像。
 没有 `id` 的请求不回答，出了错也不回答。程序断开或者服务重新启动时，安卓删掉所有手柄。

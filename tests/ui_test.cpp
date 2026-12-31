@@ -132,7 +132,7 @@ private slots:
     }
 
     void settings() {
-        QVERIFY(click(home_, "nav2"));
+        QVERIFY(click(home_, "nav3"));
         QCOMPARE(home_->property("page").toInt(), 2);
         shot(home_, "3-settings");
         backend_->set("cpus", 2);
@@ -170,7 +170,7 @@ private slots:
         shot(home_, "7-apps");
         dark(true);
         shot(home_, "8-apps-dark");
-        QVERIFY(click(home_, "nav2"));
+        QVERIFY(click(home_, "nav3"));
         backend_->set("cpus", 3);
         QVERIFY(backend_->restartNeeded());
         shot(home_, "9-settings-dark");

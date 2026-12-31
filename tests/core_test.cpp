@@ -2,6 +2,10 @@
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QCryptographicHash>
+#include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -9,11 +13,64 @@
 #include "appupdater.h"
 #include "gamepads.h"
 #include "hostcheck.h"
+#include "imagestore.h"
 #include "paths.h"
 #include "qemuargs.h"
 #include "vmsettings.h"
 
 using namespace avm;
+
+// Serves files over HTTP, with byte ranges or without, and counts the requests.
+class FileServer : public QObject {
+public:
+    explicit FileServer(bool ranges) : ranges_(ranges) {
+        server_.listen(QHostAddress::LocalHost);
+        connect(&server_, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket* c = server_.nextPendingConnection()) {
+                connections++;
+                connect(c, &QTcpSocket::disconnected, c, &QObject::deleteLater);
+                connect(c, &QTcpSocket::readyRead, this, [this, c] { answer(c); });
+            }
+        });
+    }
+    QUrl url(const QString& name) const {
+        return QUrl(QStringLiteral("http://127.0.0.1:%1/%2").arg(server_.serverPort()).arg(name));
+    }
+    QHash<QString, QByteArray> files;
+    int connections = 0;
+    int ranged = 0;
+
+private:
+    void answer(QTcpSocket* c) {
+        QByteArray& in = input_[c];
+        in += c->readAll();
+        if (!in.contains("\r\n\r\n")) return;
+        const QList<QByteArray> lines = in.left(in.indexOf("\r\n\r\n")).split('\n');
+        in.clear();
+        const QByteArray body = files.value(QString::fromLatin1(lines[0].split(' ').value(1).mid(1)));
+        qint64 from = 0, to = body.size() - 1;
+        bool range = false;
+        for (const QByteArray& l : lines) {
+            if (!ranges_ || !l.toLower().startsWith("range: bytes=")) continue;
+            const QList<QByteArray> r = l.trimmed().mid(13).split('-');
+            from = r[0].toLongLong();
+            if (!r.value(1).isEmpty()) to = r[1].toLongLong();
+            range = true;
+            ranged++;
+        }
+        QByteArray out = range ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n";
+        if (range)
+            out += "Content-Range: bytes " + QByteArray::number(from) + '-' + QByteArray::number(to) + '/' +
+                   QByteArray::number(body.size()) + "\r\n";
+        out += "Content-Length: " + QByteArray::number(to - from + 1) + "\r\nConnection: close\r\n\r\n";
+        c->write(out + body.mid(from, to - from + 1));
+        c->disconnectFromHost();
+    }
+
+    QTcpServer server_;
+    bool ranges_;
+    QHash<QTcpSocket*, QByteArray> input_;
+};
 
 class CoreTest : public QObject {
     Q_OBJECT
@@ -317,6 +374,88 @@ private slots:
         QCOMPARE(u.state(), AppUpdater::State::Idle);
         u.offer({"0.0.1", QUrl("https://example.org/x"), 5, QByteArray(64, 'a')});  // older than this one
         QCOMPARE(u.state(), AppUpdater::State::Idle);
+    }
+
+private:
+    // The four files of a version, of about the given size, on a server
+    static ImageManifest serve(FileServer& server, qint64 size) {
+        ImageManifest m;
+        m.version = "1";
+        int seed = 1;
+        for (const char* n : ImageManifest::kFiles) {
+            QByteArray b(size + seed * 7, Qt::Uninitialized);
+            for (qsizetype i = 0; i < b.size(); i++) b[i] = char((i * 31 + seed * 17) ^ (i >> 9));
+            seed++;
+            server.files[n] = b;
+            m.files.append({n, server.url(n), b.size(), QCryptographicHash::hash(b, QCryptographicHash::Sha256).toHex()});
+        }
+        return m;
+    }
+
+    static bool installAll(ImageStore& store, const ImageManifest& m) {
+        QSignalSpy done(&store, &ImageStore::installed), failed(&store, &ImageStore::failed);
+        store.install(m);
+        if (!QTest::qWaitFor([&] { return done.size() + failed.size() > 0; }, 20000)) return false;
+        if (!failed.isEmpty()) qWarning() << failed.first().first().toString();
+        return done.size() == 1;
+    }
+
+    static void checkFiles(const QString& dir, FileServer& server) {
+        for (const char* n : ImageManifest::kFiles) {
+            QFile f(dir + "/1/" + n);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QCOMPARE(f.readAll(), server.files[n]);
+        }
+        QCOMPARE(QDir(dir + "/1").entryList(QDir::Files).size(), 4);  // no lists of pieces left
+    }
+
+private slots:
+    void downloadsPiecesAtOnce() {
+        QTemporaryDir dir;
+        FileServer server(true);
+        const ImageManifest m = serve(server, 10000);
+        ImageStore store(dir.path());
+        store.setPieceSize(1000);
+        QVERIFY(installAll(store, m));
+        checkFiles(dir.path(), server);
+        QCOMPARE(store.currentVersion(), QStringLiteral("1"));
+        QVERIFY(server.connections >= 40);  // a connection for every piece
+    }
+
+    void takesWholeFilesFromServersWithoutRanges() {
+        QTemporaryDir dir;
+        FileServer server(false);
+        const ImageManifest m = serve(server, 10000);
+        ImageStore store(dir.path());
+        store.setPieceSize(1000);
+        QVERIFY(installAll(store, m));
+        checkFiles(dir.path(), server);
+    }
+
+    void continuesWhatWasThere() {
+        QTemporaryDir dir;
+        FileServer server(true);
+        const ImageManifest m = serve(server, 10000);
+        // An older program got the start of one file; another file is complete with its list of pieces.
+        QDir().mkpath(dir.path() + "/.part-1");
+        QFile old(dir.path() + "/.part-1/system.img");
+        QVERIFY(old.open(QIODevice::WriteOnly));
+        old.write(server.files["system.img"].left(4321));
+        old.close();
+        QFile vendor(dir.path() + "/.part-1/vendor.img");
+        QVERIFY(vendor.open(QIODevice::WriteOnly));
+        vendor.write(server.files["vendor.img"]);
+        vendor.close();
+        QFile list(dir.path() + "/.part-1/vendor.img.pieces");
+        QVERIFY(list.open(QIODevice::WriteOnly));
+        list.write("1000\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n");
+        list.close();
+        ImageStore store(dir.path());
+        store.setPieceSize(1000);
+        QVERIFY(installAll(store, m));
+        checkFiles(dir.path(), server);
+        // system.img: pieces 0-3 were there; vendor.img: none fetched
+        QCOMPARE(server.ranged, 11 + 11 + (11 - 4));
     }
 };
 

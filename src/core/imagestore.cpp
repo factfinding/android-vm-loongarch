@@ -18,6 +18,7 @@ namespace {
 
 constexpr int kMaxAttempts = 5;
 constexpr int kManifestAttempts = 3;
+constexpr qsizetype kConnections = 4;
 
 // The version names a directory.
 bool isVersion(const QString& v) {
@@ -196,21 +197,210 @@ void ImageStore::nextFile() {
         finishInstall();
         return;
     }
-    attempts_ = 0;
     const ImageManifest::File& f = manifest_.files[index_];
     file_ = std::make_unique<QFile>(partDirectory() + u'/' + f.name);
     if (!file_->open(QIODevice::ReadWrite)) {
         fail(file_->errorString());
         return;
     }
-    if (file_->size() > f.size) file_->resize(0);
-    // What an earlier run has already got is part of the hash. Files are up to 1.5 GB, so let the window live.
+    run_++;
+    ranges_ = true;
+    pieces_.clear();
+    for (qint64 at = 0; at < f.size; at += pieceSize_) {
+        Piece p;
+        p.start = at;
+        p.size = qMin(pieceSize_, f.size - at);
+        pieces_.append(p);
+    }
+    // The list of complete pieces, or else what an older program got from the start of the file
+    QFile list(piecesFile());
+    if (list.open(QIODevice::ReadOnly)) {
+        const QList<QByteArray> lines = list.readAll().split('\n');
+        if (lines.value(0).toLongLong() == pieceSize_ && file_->size() == f.size) {
+            for (const QByteArray& l : lines.mid(1)) {
+                bool ok;
+                const qsizetype n = l.toLongLong(&ok);
+                if (ok && n >= 0 && n < pieces_.size()) pieces_[n].done = true;
+            }
+        }
+    } else {
+        const qint64 have = file_->size() <= f.size ? file_->size() : 0;
+        for (Piece& p : pieces_) p.done = p.start + p.size <= have;
+    }
+    if (std::all_of(pieces_.begin(), pieces_.end(), [](const Piece& p) { return p.done; })) {
+        hashFile();
+        return;
+    }
+    if (file_->size() != f.size && !file_->resize(f.size)) {
+        fail(file_->errorString());
+        return;
+    }
+    savePieces();
+    emit progress(before_ + fileProgress(), manifest_.totalSize());
+    schedule();
+}
+
+QString ImageStore::piecesFile() const {
+    return partDirectory() + u'/' + manifest_.files[index_].name + QStringLiteral(".pieces");
+}
+
+void ImageStore::savePieces() {
+    QByteArray b = QByteArray::number(pieceSize_) + '\n';
+    for (qsizetype i = 0; i < pieces_.size(); i++)
+        if (pieces_[i].done) b += QByteArray::number(i) + '\n';
+    QSaveFile list(piecesFile());
+    if (list.open(QIODevice::WriteOnly)) {
+        list.write(b);
+        list.commit();
+    }
+}
+
+qint64 ImageStore::fileProgress() const {
+    qint64 n = 0;
+    for (const Piece& p : pieces_) n += p.done ? p.size : p.got;
+    return n;
+}
+
+void ImageStore::schedule() {
+    if (!busy_) return;
+    qsizetype active = 0;
+    bool all = true;
+    for (const Piece& p : pieces_) {
+        active += p.reply || p.waiting;
+        all = all && p.done;
+    }
+    if (all) {
+        hashFile();
+        return;
+    }
+    const qsizetype connections = ranges_ ? kConnections : 1;
+    for (qsizetype i = 0; i < pieces_.size() && active < connections; i++) {
+        const Piece& p = pieces_[i];
+        if (p.done || p.reply || p.waiting) continue;
+        startPiece(i);
+        active++;
+    }
+}
+
+void ImageStore::startPiece(qsizetype i) {
+    Piece& p = pieces_[i];
+    const ImageManifest::File& f = manifest_.files[index_];
+    if (!ranges_) p.got = 0;
+    QNetworkRequest request(f.url);
+    // Otherwise Qt would unpack what the server packs, and the range would not fit.
+    request.setRawHeader("Accept-Encoding", "identity");
+    // Every piece over a new connection, so that a slow one does not last.
+    request.setRawHeader("Connection", "close");
+    if (ranges_)
+        request.setRawHeader("Range", "bytes=" + QByteArray::number(p.start + p.got) + '-' +
+                                          QByteArray::number(p.start + p.size - 1));
+    auto* r = network_.get(request);
+    p.reply = r;
+    r->setReadBufferSize(4 * 1024 * 1024);
+    connect(r, &QNetworkReply::metaDataChanged, this, [this, i, r] {
+        if (!busy_ || pieces_.value(i).reply != r) return;
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const Piece& p = pieces_[i];
+        if (status == 200 && ranges_ && !wholeFile(p)) {
+            QTimer::singleShot(0, this, [this, run = run_] {
+                if (busy_ && run == run_) withoutRanges();
+            });
+        } else if (status == 206 && !r->rawHeader("Content-Range")
+                                         .startsWith("bytes " + QByteArray::number(p.start + p.got) + '-')) {
+            r->abort();  // tried again
+        }
+    });
+    connect(r, &QNetworkReply::readyRead, this, [this, i, r] {
+        if (busy_ && pieces_.value(i).reply == r) readPiece(i, r);
+    });
+    connect(r, &QNetworkReply::finished, this, [this, i, r] { pieceFinished(i, r); });
+}
+
+bool ImageStore::readPiece(qsizetype i, QNetworkReply* r) {
+    const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status != 200 && status != 206) return true;  // an error page
+    Piece& p = pieces_[i];
+    if (status == 200 && ranges_ && !wholeFile(p)) return true;  // the whole file instead of the piece
+    const QByteArray b = r->readAll();
+    if (b.isEmpty()) return true;
+    if (p.got + b.size() > p.size) {
+        fail(QStringLiteral("服务器上的文件和清单不一致"));
+        return false;
+    }
+    if (!file_->seek(p.start + p.got) || file_->write(b) != b.size()) {
+        fail(file_->errorString());
+        return false;
+    }
+    p.got += b.size();
+    p.attempts = 0;
+    emit progress(before_ + fileProgress(), manifest_.totalSize());
+    return true;
+}
+
+void ImageStore::pieceFinished(qsizetype i, QNetworkReply* r) {
+    r->deleteLater();
+    if (!busy_ || pieces_.value(i).reply != r) return;
+    if (!readPiece(i, r)) return;
+    Piece& p = pieces_[i];
+    p.reply = nullptr;
+    if (p.got == p.size) {
+        p.done = true;
+        if (!file_->flush()) {
+            fail(file_->errorString());
+            return;
+        }
+        savePieces();
+    } else if (++p.attempts < kMaxAttempts) {
+        p.waiting = true;
+        QTimer::singleShot(1000 * p.attempts, this, [this, i, run = run_] {
+            if (!busy_ || run != run_) return;
+            pieces_[i].waiting = false;
+            schedule();
+        });
+        return;
+    } else {
+        fail(QStringLiteral("下载失败：") + (r->error() != QNetworkReply::NoError ? r->errorString()
+                                                                                : QStringLiteral("文件不完整")));
+        return;
+    }
+    schedule();
+}
+
+// The server ignores ranges: one connection that takes the whole file.
+void ImageStore::withoutRanges() {
+    if (!ranges_) return;
+    run_++;
+    abortPieces();
+    ranges_ = false;
+    const qint64 size = manifest_.files[index_].size;
+    pieces_ = {Piece{0, size}};
+    QFile::remove(piecesFile());
+    QTimer::singleShot(0, this, &ImageStore::schedule);
+}
+
+bool ImageStore::wholeFile(const Piece& p) const {
+    return p.start + p.got == 0 && p.size == manifest_.files[index_].size;
+}
+
+void ImageStore::abortPieces() {
+    for (Piece& p : pieces_) {
+        if (!p.reply) continue;
+        QNetworkReply* r = p.reply;
+        p.reply = nullptr;
+        r->abort();
+    }
+}
+
+// Files are up to 1.5 GB, so let the window live.
+void ImageStore::hashFile() {
+    abortPieces();
     hash_.reset();
+    file_->seek(0);
     const auto hashSome = [this](auto&& self) -> void {
         if (!busy_ || !file_) return;
         const QByteArray b = file_->read(8 * 1024 * 1024);
         if (b.isEmpty()) {
-            startDownload();
+            finishFile();
             return;
         }
         hash_.addData(b);
@@ -219,82 +409,23 @@ void ImageStore::nextFile() {
     hashSome(hashSome);
 }
 
-void ImageStore::startDownload() {
+void ImageStore::finishFile() {
     const ImageManifest::File& f = manifest_.files[index_];
-    const qint64 have = file_->size();
-    if (have == f.size) {
-        finishFile();
-        return;
-    }
-    QNetworkRequest request(f.url);
-    // Otherwise Qt would unpack what the server packs, and the range would not fit.
-    request.setRawHeader("Accept-Encoding", "identity");
-    if (have > 0) request.setRawHeader("Range", "bytes=" + QByteArray::number(have) + '-');
-    auto* r = network_.get(request);
-    reply_ = r;
-    r->setReadBufferSize(16 * 1024 * 1024);
-    connect(r, &QNetworkReply::metaDataChanged, this, [this, r, have] {
-        if (reply_ != r || have == 0) return;
-        // The server sends the whole file instead of the rest.
-        if (r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200) {
-            file_->resize(0);
-            file_->seek(0);
-            hash_.reset();
-        }
-    });
-    connect(r, &QNetworkReply::readyRead, this, &ImageStore::readReply);
-    connect(r, &QNetworkReply::finished, this, [this, r] {
-        r->deleteLater();
-        if (reply_ != r || !busy_) return;
-        readReply();
-        if (!busy_) return;
-        const bool complete = file_->size() == manifest_.files[index_].size;
-        if (complete) {
-            finishFile();
-        } else if (++attempts_ < kMaxAttempts) {
-            QTimer::singleShot(1000 * attempts_, this, [this] {
-                if (busy_) startDownload();
-            });
-        } else {
-            fail(QStringLiteral("下载失败：") + (r->error() != QNetworkReply::NoError
-                                                  ? r->errorString()
-                                                  : QStringLiteral("文件不完整")));
-        }
-    });
-}
-
-void ImageStore::readReply() {
-    const int status = reply_->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (status != 200 && status != 206 && status != 0) return;  // an error page
-    const QByteArray b = reply_->readAll();
-    if (b.isEmpty()) return;
-    if (file_->size() + b.size() > manifest_.files[index_].size) {
-        fail(QStringLiteral("服务器上的文件和清单不一致"));
-        return;
-    }
-    if (file_->write(b) != b.size()) {
+    if (file_->error() != QFile::NoError) {
         fail(file_->errorString());
         return;
     }
-    hash_.addData(b);
-    attempts_ = 0;
-    emit progress(before_ + file_->size(), manifest_.totalSize());
-}
-
-void ImageStore::finishFile() {
-    const ImageManifest::File& f = manifest_.files[index_];
     if (hash_.result().toHex() != f.sha256) {
         // Broken data must not stay for the next attempt.
         file_->resize(0);
+        QFile::remove(piecesFile());
         fail(QStringLiteral("%1 校验失败，请重新下载").arg(f.name));
         return;
     }
-    if (!file_->flush()) {
-        fail(file_->errorString());
-        return;
-    }
     file_.reset();
+    QFile::remove(piecesFile());
     before_ += f.size;
+    pieces_.clear();
     emit progress(before_, manifest_.totalSize());
     nextFile();
 }
@@ -362,6 +493,7 @@ void ImageStore::installLocal(const QString& source, const QString& version) {
 
 void ImageStore::fail(const QString& error) {
     busy_ = false;
+    abortPieces();
     file_.reset();
     if (reply_) {
         QNetworkReply* r = reply_;
@@ -374,7 +506,9 @@ void ImageStore::fail(const QString& error) {
 void ImageStore::cancel() {
     if (!busy_) return;
     busy_ = false;
+    run_++;
     manifestRetry_.stop();
+    abortPieces();
     file_.reset();  // what is there stays for the next attempt
     if (reply_) {
         QNetworkReply* r = reply_;

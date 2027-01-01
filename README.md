@@ -11,7 +11,7 @@
 AOSC OS、Debian 和 deepin 都用这一个。解压到任何地方，双击里面的 `android-vm`，或者在终端里运行：
 
 ```bash
-tar xf android-vm-0.3.1-loongarch64.tar.xz
+tar xf android-vm-0.3.2-loongarch64.tar.xz
 android-vm/android-vm
 ```
 

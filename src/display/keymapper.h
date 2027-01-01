@@ -31,7 +31,7 @@ public:
     // A key went down or up. True when it belongs to the mapping: then it must not go to Android. A key that went
     // down before the mapping knew it comes up to Android as well.
     bool key(int linuxKey, bool down);
-    // A mouse button while aiming (buttons::kLeft ...). True when the mapping has it.
+    // A mouse button (buttons::kLeft ...); the left one only while aiming. True when the mapping has it.
     bool button(int linuxButton, bool down);
     // The mouse moved by so many pixels while aiming.
     void look(QPointF delta);

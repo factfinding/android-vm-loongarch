@@ -181,6 +181,24 @@ private slots:
         QVERIFY(!mapper_.key(kEsc, true));  // Android's again
     }
 
+    // A mapped right button taps also without aiming (it would be Back); an unmapped one is not the mapping's.
+    void mappedRightButtonWithoutAiming() {
+        KeyMapping m = mapping();
+        KeyControl scope;
+        scope.at = {0.5, 0.5};
+        scope.key = buttons::kRight;
+        m.controls.append(scope);
+        mapper_.setMapping(m);
+        QVERIFY(!mapper_.isAiming());
+        QVERIFY(mapper_.button(buttons::kRight, true));
+        QCOMPARE(only(), QPointF(500, 250));
+        QVERIFY(mapper_.button(buttons::kRight, false));
+        QVERIFY(down_.isEmpty());
+        QVERIFY(!mapper_.button(buttons::kMiddle, true));
+        QVERIFY(!mapper_.button(buttons::kLeft, true));  // the left one still touches
+        mapper_.setMapping(mapping());
+    }
+
     void newMappingLifts() {
         mapper_.key(kJ, true);
         mapper_.setMapping({});

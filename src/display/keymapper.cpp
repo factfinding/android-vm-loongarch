@@ -67,8 +67,9 @@ bool KeyMapper::button(int k, bool down) {
         setAiming(!aiming_);
         return true;
     }
-    // Mouse buttons touch only while the mouse belongs to the mapping.
-    if (isButton(k) && !aiming_) return false;
+    // The left button touches where the mouse is until the mouse belongs to the mapping. The
+    // others have no use of their own there (the right one is Back), so a mapped one always taps.
+    if (k == buttons::kLeft && !aiming_) return false;
     bool mapped = false;
     for (qsizetype i = 0; i < cs.size(); i++) {
         const KeyControl& c = cs[i];
